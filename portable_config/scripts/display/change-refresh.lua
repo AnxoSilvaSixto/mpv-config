@@ -480,6 +480,16 @@ function matchVideo()
     
     --Floor is used because 23fps video has an actual framerate of ~23.9, this occurs across many video rates
     var.new_fps = math.floor(var.new_fps)
+
+    --audio-only files, cover art and still images have no real frame rate (container-fps is 0 or a placeholder),
+    --so switching the display for them only costs a pause and a pointless mode change
+    if var.new_fps < 1
+        or mp.get_property_bool('current-tracks/video/image', false)
+        or mp.get_property_bool('current-tracks/video/albumart', false) then
+        msg.verbose('no real video frame rate (audio, cover art or image), not changing the display mode')
+        return
+    end
+
     var.new_width, var.new_height = getModifiedWidthHeight(var.new_width, var.new_height)
 
     --picks which whitelisted rate to switch the monitor to based on the video rate
