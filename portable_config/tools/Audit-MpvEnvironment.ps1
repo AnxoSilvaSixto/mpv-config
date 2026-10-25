@@ -16,8 +16,8 @@ $ErrorActionPreference = 'Stop'
 $ToolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $ConfigDir = Split-Path -Parent $ToolsDir
 $Root = Split-Path -Parent $ConfigDir
-$Mpv = Join-Path $Root 'mpv.com'
-if (-not (Test-Path $Mpv)) { $Mpv = Join-Path $Root 'mpv.exe' }
+# mpv.exe, not mpv.com: mpv.com is only a console wrapper that spawns mpv.exe, so killing it on timeout would orphan an idle mpv.exe.
+$Mpv = Join-Path $Root 'mpv.exe'
 $TempLog = Join-Path $env:TEMP ('mpv-audit-{0}.log' -f ([guid]::NewGuid().ToString('N')))
 $errors = 0
 $warnings = 0
@@ -264,7 +264,7 @@ if (Test-Path $hdrToysDir) {
 
 # Startup smoke test (temp cache/log, never touches repo state)
 if (-not (Test-Path $Mpv)) {
-    Warn 'mpv.com/mpv.exe not found; startup smoke test skipped'
+    Warn 'mpv.exe not found; startup smoke test skipped'
 } else {
     try {
         if (Test-Path $TempLog) { Remove-Item $TempLog -Force }
