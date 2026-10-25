@@ -5,8 +5,10 @@
     No admin needed. Logon (not startup) so network is up. 1-min delay.
 #>
 
+# Single quotes do not expand $PSScriptRoot, so build the path first (absolute path is stored: re-register after moving the folder).
+$UpdaterScript = Join-Path $PSScriptRoot 'Update-MpvEnvironment.ps1'
 $Action = New-ScheduledTaskAction -Execute 'powershell.exe' `
-    -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PSScriptRoot\Update-MpvEnvironment.ps1"'
+    -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $UpdaterScript)
 
 $Trigger = New-ScheduledTaskTrigger -AtLogOn
 $Trigger.Delay = 'PT1M'
