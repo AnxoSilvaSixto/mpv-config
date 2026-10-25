@@ -117,6 +117,14 @@ function Update-Mpv {
             return $false
         }
 
+        # A running mpv.exe keeps its file locked and robocopy would then retry for days (default /R:1000000 /W:30). Skip instead.
+        $running = @(Get-Process -Name mpv -ErrorAction SilentlyContinue |
+            Where-Object { try { $_.Path -and $_.Path.StartsWith($MpvRoot.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase) } catch { $false } })
+        if ($running.Count -gt 0) {
+            Write-Log "mpv: mpv.exe (PID $($running.Id -join ', ')) is still running - close it and run the updater again; skipping mpv this run"
+            return $false
+        }
+
         Write-Log "mpv: updating '$($State.mpv)' -> '$($release.tag_name)'"
         $archivePath = Join-Path $WorkDir $asset.name
         Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archivePath -UseBasicParsing
@@ -124,9 +132,12 @@ function Update-Mpv {
         $extractDir = Join-Path $WorkDir 'mpv-extract'
         Remove-Item $extractDir -Recurse -Force -ErrorAction SilentlyContinue
         & $SevenZip x $archivePath "-o$extractDir" -y | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "7-Zip exited with code $LASTEXITCODE (1 = warning, 2 = fatal error) - not installing a possibly partial extract"
+        }
 
-        # Never overwrite portable_config; skip upstream docs/installer/launchers.
-        robocopy $extractDir $MpvRoot /E /XD portable_config doc installer /XF updater.bat mpv-register.bat mpv-unregister.bat settings.xml updater.ps1 /NFL /NDL /NJH /NJS | Out-Null
+        # Never overwrite portable_config; skip upstream docs/installer/launchers. /R:2 /W:2 = give up on a locked file after ~4 s.
+        robocopy $extractDir $MpvRoot /E /R:2 /W:2 /XD portable_config doc installer /XF updater.bat mpv-register.bat mpv-unregister.bat settings.xml updater.ps1 /NFL /NDL /NJH /NJS | Out-Null
         if ($LASTEXITCODE -ge 8) {
             throw "robocopy failed with exit code $LASTEXITCODE"
         }
