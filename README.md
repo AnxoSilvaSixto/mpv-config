@@ -29,7 +29,7 @@ Double-click `updater.bat`, or:
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\mpv\portable_config\tools\Update-MpvEnvironment.ps1
 ```
 
-Updates mpv (x86_64-v3), hdr-toys, uosc, thumbfast, anime-build scripts. Never touches `mpv.conf`, `input.conf`, or `script-opts/`. Local patches are re-applied by the updater. Rollback: restore file from backup and delete its entry in `tools/update-state.json`.
+Updates mpv (x86_64-v3), hdr-toys, uosc, thumbfast, anime-build scripts. Never touches `mpv.conf`, `input.conf`, or `script-opts/`. Local patches are re-applied by the updater. Rollback: there is no automatic backup. Restore tracked files with `git checkout -- <path>` and leave `tools/update-state.json` alone (deleting an entry makes the next run overwrite your restore). `mpv.exe` is not in git: reinstall an older release by hand.
 
 Optional logon task:
 
