@@ -87,9 +87,21 @@ function Save-State {
 
 $State = Get-State
 
+# Optional hold list: tools\update-hold.txt, one component per line (mpv, hdrtoys, uosc, thumbfast, animebuild); '#' starts a comment.
+# Held components are skipped, so a version you reviewed (or a rollback) stays in place until you delete the line.
+$HoldFile = Join-Path $ToolsDir 'update-hold.txt'
+$Hold = @()
+if (Test-Path $HoldFile) {
+    $Hold = @(Get-Content $HoldFile | ForEach-Object { ($_ -replace '#.*$', '').Trim().ToLowerInvariant() } | Where-Object { $_ })
+}
+
 # ===== mpv: GitHub Releases .7z =====
 function Update-Mpv {
     try {
+        if ($Hold -contains 'mpv') {
+            Write-Log 'mpv: held by update-hold.txt - skipping'
+            return $true
+        }
         $release = Invoke-RestMethod "https://api.github.com/repos/$MpvRepo/releases/latest" -Headers $GhHeaders
         if ($release.tag_name -eq $State.mpv) {
             Write-Log "mpv: already on $($release.tag_name), nothing to do"
@@ -162,6 +174,10 @@ function Update-GitFolder {
         [string]$RepoBranch = $Branch
     )
     try {
+        if ($Hold -contains $StateKey.ToLowerInvariant()) {
+            Write-Log "$Repo`: held by update-hold.txt - skipping"
+            return $true
+        }
         $commit = Invoke-RestMethod "https://api.github.com/repos/$Repo/commits/$RepoBranch" -Headers $GhHeaders
         $sha = $commit.sha
         if ([string]::IsNullOrEmpty($sha) -or $sha -eq ('0' * 40)) {
