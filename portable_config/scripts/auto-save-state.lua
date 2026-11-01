@@ -16,7 +16,8 @@ local function in_ending_window()
     return mp.get_property_number("time-remaining", 9999) <= 60
 end
 
-if not in_ending_window() then mp.set_property("save-position-on-quit", "yes") end
+-- save-position-on-quit is owned solely by [ending] / mpv.conf. Do not write it
+-- here: a second owner races the profile and re-enables saving in the last 60s.
 
 local loaded_file_path
 local idle = false
@@ -70,14 +71,12 @@ mp.observe_property("eof-reached", "bool", function(name, eof)
             if loaded_file_path then
                 mp.commandv("delete-watch-later-config", loaded_file_path)
             end
-            mp.set_property("save-position-on-quit", "no")
         else
             save()
         end
         timer_state(false)
     else
         eof_reached = false
-        if not in_ending_window() then mp.set_property("save-position-on-quit", "yes") end
         timer_state(true)
     end
 end)

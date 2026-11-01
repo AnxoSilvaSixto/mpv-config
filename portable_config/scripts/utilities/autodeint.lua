@@ -39,6 +39,13 @@ local ivtc_detect_label = string.format("%s-ivtc-detect", script_name)
 local timer
 local progressive, interlaced_tff, interlaced_bff, interlaced = 0, 1, 2, 3
 
+-- Local patch: scope deinterlace to the current file. A global write survives
+-- into the next playlist entry (and watch-later used to persist it).
+local function set_deinterlace(value)
+    local ok, err = pcall(mp.set_property, "file-local-options/deinterlace", value)
+    if not ok then mp.msg.warn("failed to set deinterlace: " .. tostring(err)) end
+end
+
 -- number of seconds to gather cropdetect data
 local detect_seconds = tonumber(mp.get_opt(string.format("%s.detect_seconds", script_name)))
 if not detect_seconds then
@@ -134,7 +141,7 @@ local function select_filter()
         mp.msg.info("interlaced with " .. dominance ..
                     " field dominance: setting deinterlace property")
         del_filter_if_present(pullup_label)
-        mp.set_property("deinterlace","yes")
+        set_deinterlace("yes")
         stop_detect()
     end
 end
@@ -146,7 +153,7 @@ local function start_detect()
         return
     end
 
-    mp.set_property("deinterlace","no")
+    set_deinterlace("no")
     del_filter_if_present(pullup_label)
     del_filter_if_present(dominance_label)
 

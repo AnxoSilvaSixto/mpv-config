@@ -31,10 +31,11 @@ local function disable_hdr_toys()
     end
 
     local function try_set(prop, value)
-        local ok, err = pcall(mp.set_property, prop, value)
+        -- file-local-options: revert to config values on the next file instead
+        -- of leaking this toggle into the rest of the playlist.
+        local ok, err = pcall(mp.set_property, 'file-local-options/' .. prop, value)
         if not ok then msg.warn('hdr-toggle: failed to set ' .. prop .. ': ' .. tostring(err)) end
     end
-    try_set('target-colorspace-hint', 'yes')
     try_set('tone-mapping', 'spline')
     try_set('gamut-mapping-mode', 'auto')
     try_set('target-prim', 'bt.709')
