@@ -903,16 +903,24 @@ try {
 }
 
 # uosc transport icons: Material Symbols Rounded uses skip_* ligatures, upstream ships arrow_*. Idempotent.
+# Written only if BOTH skip_* icons are present afterwards; otherwise the file is left untouched and the reason is logged.
 try {
     $uoscControlsPath = Join-Path $ConfigDir 'scripts\uosc\elements\Controls.lua'
     if (Test-Path $uoscControlsPath) {
         $controlsContent = [System.IO.File]::ReadAllText($uoscControlsPath)
-        if ($controlsContent -notmatch 'command:skip_previous:') {
-            $controlsContent = $controlsContent.Replace("'command:arrow_back_ios:", "'command:skip_previous:")
-            $controlsContent = $controlsContent.Replace("'command:arrow_forward_ios:", "'command:skip_next:")
+        $ctlPrevOld = "'command:arrow_back_ios:"
+        $ctlPrevNew = "'command:skip_previous:"
+        $ctlNextOld = "'command:arrow_forward_ios:"
+        $ctlNextNew = "'command:skip_next:"
+        $controlsPatched = $controlsContent
+        if ($controlsPatched.Contains($ctlPrevOld)) { $controlsPatched = $controlsPatched.Replace($ctlPrevOld, $ctlPrevNew) }
+        if ($controlsPatched.Contains($ctlNextOld)) { $controlsPatched = $controlsPatched.Replace($ctlNextOld, $ctlNextNew) }
+        if (-not ($controlsPatched.Contains($ctlPrevNew) -and $controlsPatched.Contains($ctlNextNew))) {
+            Write-Log 'uosc: transport-icon patch skipped - prev/next icon anchors not found (unexpected layout)'
+        } elseif ($controlsPatched -cne $controlsContent) {
             $controlsTmp = "$uoscControlsPath.$([guid]::NewGuid().ToString('N')).tmp"
             try {
-                [System.IO.File]::WriteAllText($controlsTmp, $controlsContent, (New-Object System.Text.UTF8Encoding($false)))
+                [System.IO.File]::WriteAllText($controlsTmp, $controlsPatched, (New-Object System.Text.UTF8Encoding($false)))
                 Move-Item -Path $controlsTmp -Destination $uoscControlsPath -Force
                 Write-Log 'uosc: re-applying Material Symbols transport icons'
             } finally {
@@ -924,15 +932,38 @@ try {
     Write-Log "uosc: transport-icon patch failed, continuing anyway - $($_.Exception.Message)"
 }
 
+# uosc open-file menu: Material Symbols has no 'play_circle_outline' ligature (it renders as raw text); 'play_circle' is the same glyph. Idempotent.
+try {
+    $uoscMenusIconPath = Join-Path $ConfigDir 'scripts\uosc\lib\menus.lua'
+    if (Test-Path $uoscMenusIconPath) {
+        $menusIconContent = [System.IO.File]::ReadAllText($uoscMenusIconPath)
+        if ($menusIconContent.Contains("icon = 'play_circle_outline'")) {
+            $menusIconContent = $menusIconContent.Replace("icon = 'play_circle_outline'", "icon = 'play_circle'")
+            $menusIconTmp = "$uoscMenusIconPath.$([guid]::NewGuid().ToString('N')).tmp"
+            try {
+                [System.IO.File]::WriteAllText($menusIconTmp, $menusIconContent, (New-Object System.Text.UTF8Encoding($false)))
+                Move-Item -Path $menusIconTmp -Destination $uoscMenusIconPath -Force
+                Write-Log 'uosc: re-applying open-file menu icon (play_circle)'
+            } finally {
+                Remove-Item $menusIconTmp -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+} catch {
+    Write-Log "uosc: open-file icon patch failed, continuing anyway - $($_.Exception.Message)"
+}
+
 # uosc prev/next: seek chapters first, then fall back to playlist/directory. Idempotent.
+# navigate_item takes ignore_chapters so delete-file-prev/next still change the playing file instead of only seeking.
 try {
     $uoscUtilsPath = Join-Path $ConfigDir 'scripts\uosc\lib\utils.lua'
     if (Test-Path $uoscUtilsPath) {
         $utilsContent = [System.IO.File]::ReadAllText($uoscUtilsPath)
-        if ($utilsContent -notmatch "mp\.commandv\('add', 'chapter', delta\)") {
+        if ($utilsContent -notmatch 'function navigate_item\(delta, ignore_chapters\)') {
             $utilsContent = $utilsContent -replace "`r`n", "`n"
+            # Anchor 1: pristine upstream navigate_item, or the previous revision of this patch (upgrade path).
             $navOld = "---@param delta number`nfunction navigate_item(delta)`n`tif state.has_playlist then return navigate_playlist(delta) else return navigate_directory(delta) end`nend"
-            $navNew = @'
+            $navOldV1 = @'
 ---@param delta number
 function navigate_item(delta)
     -- Try chapter seek first; fall through to playlist/directory when no
@@ -947,9 +978,40 @@ function navigate_item(delta)
     if state.has_playlist then return navigate_playlist(delta) else return navigate_directory(delta) end
 end
 '@
+            $navOldV1 = $navOldV1 -replace "`r`n", "`n"
+            $navNew = @'
+---@param delta number
+---@param ignore_chapters? boolean
+function navigate_item(delta, ignore_chapters)
+    -- Try chapter seek first; fall through to playlist/directory when no
+    -- more chapters exist in that direction. delete-file-prev/next pass
+    -- ignore_chapters: they must change the playing file, not just seek.
+    local chapters = mp.get_property_number('chapters') or 0
+    local chapter  = mp.get_property_number('chapter') or 0
+    local target   = chapter + delta
+    if not ignore_chapters and target >= 0 and target < chapters then
+        mp.commandv('add', 'chapter', delta)
+        return true
+    end
+    if state.has_playlist then return navigate_playlist(delta) else return navigate_directory(delta) end
+end
+'@
             $navNew = $navNew -replace "`r`n", "`n"
+            # Anchor 2: the delete_file_navigate call site (must hit exactly once).
+            $navCallOld = "`tif navigate_item(delta) then"
+            $navCallNew = "`tif navigate_item(delta, true) then"
+            $navAnchor = $null
             if ($utilsContent.Contains($navOld)) {
-                $utilsContent = $utilsContent.Replace($navOld, $navNew)
+                $navAnchor = $navOld
+            } elseif ($utilsContent.Contains($navOldV1)) {
+                $navAnchor = $navOldV1
+            }
+            if (-not $navAnchor) {
+                Write-Log 'uosc: prev/next patch skipped - navigate_item anchor not found'
+            } elseif (([regex]::Matches($utilsContent, [regex]::Escape($navCallOld))).Count -ne 1) {
+                Write-Log 'uosc: prev/next patch skipped - delete_file_navigate anchor not unique (unexpected layout)'
+            } else {
+                $utilsContent = $utilsContent.Replace($navAnchor, $navNew).Replace($navCallOld, $navCallNew)
                 $utilsTmp = "$uoscUtilsPath.$([guid]::NewGuid().ToString('N')).tmp"
                 try {
                     [System.IO.File]::WriteAllText($utilsTmp, $utilsContent, (New-Object System.Text.UTF8Encoding($false)))
@@ -958,13 +1020,44 @@ end
                 } finally {
                     Remove-Item $utilsTmp -Force -ErrorAction SilentlyContinue
                 }
-            } else {
-                Write-Log 'uosc: prev/next patch skipped - navigate_item anchor not found'
             }
         }
     }
 } catch {
     Write-Log "uosc: prev/next patch failed, continuing anyway - $($_.Exception.Message)"
+}
+
+# uosc local patches: read-only check of the final state. Every block above skips safely when upstream changed,
+# so a skip would otherwise leave an un-patched UI with only a log line; this reports it as one clear WARNING.
+try {
+    $uoscDirCheck = Join-Path $ConfigDir 'scripts\uosc'
+    if (Test-Path $uoscDirCheck) {
+        $uoscChecks = @(
+            @{ Name = 'icon font family'; File = 'lib\ass.lua'; Has = @("'Material Symbols Rounded'"); Lacks = @("'MaterialIconsRound-Regular'") },
+            @{ Name = 'track-menu language names'; File = 'lib\menus.lua'; Has = @('_uosc_lang_names_patched'); Lacks = @() },
+            @{ Name = 'open-file menu icon'; File = 'lib\menus.lua'; Has = @(); Lacks = @("icon = 'play_circle_outline'") },
+            @{ Name = 'transport icons'; File = 'elements\Controls.lua'; Has = @("'command:skip_previous:", "'command:skip_next:"); Lacks = @("'command:arrow_back_ios:", "'command:arrow_forward_ios:") },
+            @{ Name = 'chapter-aware prev/next'; File = 'lib\utils.lua'; Has = @('function navigate_item(delta, ignore_chapters)', 'navigate_item(delta, true)'); Lacks = @() }
+        )
+        $uoscUnpatched = @()
+        foreach ($chk in $uoscChecks) {
+            $chkPath = Join-Path $uoscDirCheck $chk.File
+            $chkOk = Test-Path $chkPath
+            if ($chkOk) {
+                $chkText = [System.IO.File]::ReadAllText($chkPath)
+                foreach ($needle in $chk.Has) { if (-not $chkText.Contains($needle)) { $chkOk = $false } }
+                foreach ($needle in $chk.Lacks) { if ($chkText.Contains($needle)) { $chkOk = $false } }
+            }
+            if (-not $chkOk) { $uoscUnpatched += $chk.Name }
+        }
+        if ($uoscUnpatched.Count -eq 0) {
+            Write-Log "uosc: all $($uoscChecks.Count) local patches verified"
+        } else {
+            Write-Log "uosc: WARNING - local patches NOT in place: $($uoscUnpatched -join ', ') - see the skip messages above (uosc probably changed upstream; add 'uosc' to tools\update-hold.txt to stop further updates until this is fixed)"
+        }
+    }
+} catch {
+    Write-Log "uosc: patch verification failed, continuing anyway - $($_.Exception.Message)"
 }
 
 # Launchers: safety net restoring sole-updater dispatch. Idempotent per file.

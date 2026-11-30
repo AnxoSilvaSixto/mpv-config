@@ -514,15 +514,38 @@ function get_adjacent_files(file_path, opts)
 		return
 	end
 	sort_strings(files)
-	local current_file_index
-	local paths = {}
+
+	-- If the current file was renamed or deleted,
+	-- insert its original name as a virtual entry.
+	local current_file_exists = false
+
 	for _, file in ipairs(files) do
-		local is_current_file = current_meta.basename == file
-		if is_current_file or not opts.types or has_any_extension(file, opts.types) then
-			paths[#paths + 1] = join_path(current_meta.dirname, file)
-			if is_current_file then current_file_index = #paths end
+		if file == current_meta.basename then
+			current_file_exists = true
+			break
 		end
 	end
+
+	if not current_file_exists then
+		files[#files + 1] = current_meta.basename
+		sort_strings(files)
+	end
+
+	local current_file_index
+	local paths = {}
+
+	for _, file in ipairs(files) do
+		local is_current_file = current_meta.basename == file
+
+		if is_current_file or not opts.types or has_any_extension(file, opts.types) then
+			paths[#paths + 1] = join_path(current_meta.dirname, file)
+
+			if is_current_file then
+				current_file_index = #paths
+			end
+		end
+	end
+
 	if not current_file_index then return end
 	return paths, current_file_index
 end
@@ -618,13 +641,15 @@ function navigate_playlist(delta)
 end
 
 ---@param delta number
-function navigate_item(delta)
+---@param ignore_chapters? boolean
+function navigate_item(delta, ignore_chapters)
     -- Try chapter seek first; fall through to playlist/directory when no
-    -- more chapters exist in that direction.
+    -- more chapters exist in that direction. delete-file-prev/next pass
+    -- ignore_chapters: they must change the playing file, not just seek.
     local chapters = mp.get_property_number('chapters') or 0
     local chapter  = mp.get_property_number('chapter') or 0
     local target   = chapter + delta
-    if target >= 0 and target < chapters then
+    if not ignore_chapters and target >= 0 and target < chapters then
         mp.commandv('add', 'chapter', delta)
         return true
     end
@@ -672,7 +697,7 @@ function delete_file_navigate(delta)
 	local path, playlist_pos = state.path, state.playlist_pos
 	local is_local_file = path and not is_protocol(path)
 
-	if navigate_item(delta) then
+	if navigate_item(delta, true) then
 		if state.has_playlist then
 			mp.commandv('playlist-remove', playlist_pos - 1)
 		end
