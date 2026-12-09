@@ -39,6 +39,8 @@ Optional logon task:
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\mpv\portable_config\tools\Register-MpvAutoupdate.ps1
 ```
 
+Re-running updates the task in place. If Windows denies the update because the existing task needs elevation, run the same command from an elevated PowerShell.
+
 ## Check
 
 ```powershell
