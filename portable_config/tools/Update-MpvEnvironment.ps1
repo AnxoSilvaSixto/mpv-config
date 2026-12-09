@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Updater for mpv, hdr-toys, uosc, thumbfast, anime-build scripts.
+    Updater for mpv, hdr-toys, thumbfast, anime-build scripts.
 .DESCRIPTION
     Downloads only on change - safe to run every login.
     Never touches mpv.conf, input.conf, or script-opts/.
@@ -26,11 +26,10 @@ $LogFile     = Join-Path $ToolsDir 'update-log.txt'
 $WorkDir     = Join-Path $env:TEMP 'mpv-autoupdate'            # scratch space, cleaned up after each run
 
 $HdrToysRepo   = 'natural-harmonia-gropius/hdr-toys'
-$UoscRepo      = 'tomasklaen/uosc'
 $ThumbfastRepo = 'po5/thumbfast'
 $AnimeBuildRepo = 'Chinna95P/mpv-anime-build'
 $AnimeBuildBranch = 'main'
-$Branch        = 'master' # hdr-toys + thumbfast; uosc overrides with 'main'
+$Branch        = 'master' # hdr-toys + thumbfast
 
 # ===== Setup =====
 New-Item -ItemType Directory -Force -Path $ToolsDir, $WorkDir | Out-Null
@@ -47,7 +46,7 @@ function Write-Log {
 
 function Get-State {
     # Last-installed version per component, so unchanged days skip downloading.
-    $defaults = [pscustomobject]@{ mpv = ''; hdrtoys = ''; uosc = ''; thumbfast = ''; animebuild = '' }
+    $defaults = [pscustomobject]@{ mpv = ''; hdrtoys = ''; thumbfast = ''; animebuild = '' }
     if (Test-Path $StateFile) {
         try {
             $loaded = Get-Content $StateFile -Raw | ConvertFrom-Json -ErrorAction Stop
@@ -87,7 +86,7 @@ function Save-State {
 
 $State = Get-State
 
-# Optional hold list: tools\update-hold.txt, one component per line (mpv, hdrtoys, uosc, thumbfast, animebuild); '#' starts a comment.
+# Optional hold list: tools\update-hold.txt, one component per line (mpv, hdrtoys, thumbfast, animebuild); '#' starts a comment.
 # Held components are skipped, so a version you reviewed (or a rollback) stays in place until you delete the line.
 $HoldFile = Join-Path $ToolsDir 'update-hold.txt'
 $Hold = @()
@@ -159,7 +158,7 @@ function Update-Mpv {
         Write-Log "mpv: done, now on $($release.tag_name)"
         return $true
     } catch {
-        # Any failure here just skips this component for today; it never stops hdr-toys/uosc below.
+        # Any failure here just skips this component for today; it never stops hdr-toys/thumbfast below.
         Write-Log "mpv: FAILED - $($_.Exception.Message)"
         return $false
     }
@@ -259,13 +258,6 @@ Update-GitFolder -Repo $HdrToysRepo -StateKey 'hdrtoys' -Paths @(
                    @{ Find = [regex]::Escape('gamut-mapping/bottosson.glsl'); Replace = 'gamut-mapping/jedypod.glsl' }
                );
                Header = "# AUTO-MANAGED by Update-MpvEnvironment.ps1 - do not edit.`r`n" }
-)
-
-# Icon font is locally replaced by Material Symbols Rounded (fonts/uosc_icons.ttf),
-# so upstream's src\fonts\uosc_icons.otf is intentionally not synced.
-Update-GitFolder -Repo $UoscRepo -StateKey 'uosc' -RepoBranch 'main' -Paths @(
-    @{ Source = 'src\uosc';                    Dest = 'scripts\uosc';            IsDir = $true  }
-    @{ Source = 'src\fonts\uosc_textures.ttf';  Dest = 'fonts\uosc_textures.ttf'; IsDir = $false }
 )
 
 # thumbfast: single file at the repo root, loaded by mpv as the top-level "thumbfast" script
@@ -776,288 +768,6 @@ try {
     }
 } catch {
     Write-Log "mpvSockets: note patch failed, continuing anyway - $($_.Exception.Message)"
-}
-
-# uosc icon font must match shipped ttf, else ligatures render as raw text. Idempotent.
-try {
-    $uoscAssPath = Join-Path $ConfigDir 'scripts\uosc\lib\ass.lua'
-    if (Test-Path $uoscAssPath) {
-        $assContent = [System.IO.File]::ReadAllText($uoscAssPath)
-        if ($assContent -match "'Material Symbols Rounded'") {
-            # already aligned, skip
-        } elseif ($assContent -match "'MaterialIconsRound-Regular'") {
-            Write-Log 'uosc: aligning icon font family with shipped uosc_icons.ttf'
-            $assContent = $assContent.Replace("'MaterialIconsRound-Regular'", "'Material Symbols Rounded'")
-            $assTmp = "$uoscAssPath.$([guid]::NewGuid().ToString('N')).tmp"
-            try {
-                [System.IO.File]::WriteAllText($assTmp, $assContent, (New-Object System.Text.UTF8Encoding($false)))
-                Move-Item -Path $assTmp -Destination $uoscAssPath -Force
-            } finally {
-                Remove-Item $assTmp -Force -ErrorAction SilentlyContinue
-            }
-        } else {
-            Write-Log 'uosc: icon-family patch skipped - neither known family string found (unexpected layout)'
-        }
-    }
-} catch {
-    Write-Log "uosc: icon-family patch failed, continuing anyway - $($_.Exception.Message)"
-}
-
-# uosc track menu: friendly language names + SDH hint + title cleanup. Idempotent.
-try {
-    $uoscMenusPath = Join-Path $ConfigDir 'scripts\uosc\lib\menus.lua'
-    if (Test-Path $uoscMenusPath) {
-        $menusContent = [System.IO.File]::ReadAllText($uoscMenusPath)
-        if ($menusContent -match '_uosc_lang_names_patched') {
-            # already patched, skip
-        } else {
-            Write-Log 'uosc: re-applying track-menu language-names patch'
-            # menus.lua is LF; normalize so multi-line anchors match.
-            $menusContent = $menusContent -replace "`r`n", "`n"
-            $T2 = "`t`t"
-            $T4 = "`t`t`t`t"
-            $T5 = "`t`t`t`t`t"
-            $menusHelper = @'
-		-- Friendly language names for track hints (_uosc_lang_names_patched).
-		-- Raw BCP47 tags (es-419, zh-Hans) are hard to scan when many tracks
-		-- share one title (e.g. a dozen "CR" rows); show a readable name and
-		-- fall back to the raw tag when unmapped.
-		local lang_names = {
-			['es'] = 'Spanish', ['es-es'] = 'Spanish (Spain)', ['es-419'] = 'Spanish (Latin America)',
-			['es-mx'] = 'Spanish (Mexico)', ['es-ar'] = 'Spanish (Argentina)', ['es-us'] = 'Spanish (US)',
-			['en'] = 'English', ['en-us'] = 'English (US)', ['en-gb'] = 'English (UK)',
-			['pt'] = 'Portuguese', ['pt-br'] = 'Portuguese (Brazil)', ['pt-pt'] = 'Portuguese (Portugal)',
-			['fr'] = 'French', ['de'] = 'German', ['it'] = 'Italian', ['ar'] = 'Arabic',
-			['ru'] = 'Russian', ['id'] = 'Indonesian', ['ms'] = 'Malay', ['vi'] = 'Vietnamese',
-			['th'] = 'Thai', ['zh-hans'] = 'Chinese (Simplified)', ['zh-hant'] = 'Chinese (Traditional)',
-			['zh'] = 'Chinese', ['pl'] = 'Polish', ['ja'] = 'Japanese', ['ko'] = 'Korean',
-			['nl'] = 'Dutch', ['ca'] = 'Catalan', ['gl'] = 'Galician', ['eu'] = 'Basque',
-			['hi'] = 'Hindi', ['tr'] = 'Turkish', ['uk'] = 'Ukrainian', ['sv'] = 'Swedish',
-			['nb'] = 'Norwegian (Bokmal)', ['no'] = 'Norwegian', ['da'] = 'Danish', ['fi'] = 'Finnish',
-			['cs'] = 'Czech', ['sk'] = 'Slovak', ['ro'] = 'Romanian', ['hu'] = 'Hungarian',
-			['el'] = 'Greek', ['he'] = 'Hebrew', ['und'] = 'Undetermined',
-		}
-		local function friendly_lang(tag)
-			if not tag or tag == '' then return tag end
-			local key = tag:lower():gsub('_', '-')
-			-- ISO 639-2 three-letter equivalents (spa~es, eng~en, jpn~ja)
-			local base = key:match('^([a-z]+)')
-			if base == 'spa' then key = 'es' .. key:sub(4)
-			elseif base == 'eng' then key = 'en' .. key:sub(4)
-			elseif base == 'jpn' then key = 'ja' .. key:sub(4)
-			end
-			return lang_names[key] or tag
-		end
-
-'@
-            $menusHelper = $menusHelper -replace "`r`n", "`n"
-            $menusOk = $true
-            # 1. helper before the track loop (must hit exactly once)
-            $menusLoopOld = "${T2}for _, track in ipairs(tracklist) do"
-            if (([regex]::Matches($menusContent, [regex]::Escape($menusLoopOld))).Count -eq 1) {
-                $menusContent = $menusContent.Replace($menusLoopOld, $menusHelper + "`n" + $menusLoopOld)
-            } else {
-                Write-Log 'uosc: menus patch skipped - track-loop anchor not unique (unexpected layout)'
-                $menusOk = $false
-            }
-            # 2. friendly hint instead of raw lang tag
-            $menusHintOld = "${T4}if track.lang then h(track.lang) end"
-            if ($menusContent.Contains($menusHintOld)) {
-                $menusContent = $menusContent.Replace($menusHintOld, "${T4}if track.lang then h(friendly_lang(track.lang)) end")
-            } else {
-                Write-Log 'uosc: menus patch skipped - hint anchor not found (unexpected layout)'
-                $menusOk = $false
-            }
-            # 3. SDH hint next to forced/default
-            $menusForcedOld = "${T4}if track.forced then h(t('forced')) end"
-            if ($menusContent.Contains($menusForcedOld)) {
-                $menusContent = $menusContent.Replace($menusForcedOld, "$menusForcedOld`n${T4}if track['hearing-impaired'] then h(t('sdh')) end")
-            } else {
-                Write-Log 'uosc: menus patch skipped - forced anchor not found (unexpected layout)'
-                $menusOk = $false
-            }
-            # 4. underscore cleanup in display titles
-            $menusTitleOld = "${T4}items[#items + 1] = {`n${T5}title = (track.title and track.title or t('Track %s', track.id)),"
-            if ($menusContent.Contains($menusTitleOld)) {
-                $menusTitleNew = "${T4}-- Muxer titles use underscores as word separators (Latin_America_CR);`n${T4}-- render them with spaces. Display-only: track.title itself is untouched.`n${T4}local display_title = track.title or ''`n${T4}-- Strip Crunchyroll source tag: trailing standalone CR (`" CR`", `"_CR`",`n${T4}-- `"-CR`", or the whole title). Uppercase-only, separator-required, so`n${T4}-- `"actor`"/`"micro`"/`"sacro`" can never match.`n${T4}display_title = display_title:gsub('[%s_%-]+CR$', '')`n${T4}if display_title == 'CR' then display_title = '' end`n${T4}-- Strip muxer group tags: leading `"[Erai-raws]`"-style brackets.`n${T4}display_title = display_title:gsub('^%s*%[[^%]]+%]%s*', '')`n${T4}-- Muxer titles use underscores as word separators; display-only.`n${T4}display_title = display_title:gsub('_', ' '):gsub('^%s+', ''):gsub('%s+$', '')`n${T4}if display_title == '' then`n${T5}display_title = friendly_lang(track.lang) or t('Track %s', track.id)`n${T4}end`n${T4}items[#items + 1] = {`n${T5}title = display_title,"
-                $menusContent = $menusContent.Replace($menusTitleOld, $menusTitleNew)
-            } else {
-                Write-Log 'uosc: menus patch skipped - title anchor not found (unexpected layout)'
-                $menusOk = $false
-            }
-            if ($menusOk) {
-                $menusTmp = "$uoscMenusPath.$([guid]::NewGuid().ToString('N')).tmp"
-                try {
-                    [System.IO.File]::WriteAllText($menusTmp, $menusContent, (New-Object System.Text.UTF8Encoding($false)))
-                    Move-Item -Path $menusTmp -Destination $uoscMenusPath -Force
-                } finally {
-                    Remove-Item $menusTmp -Force -ErrorAction SilentlyContinue
-                }
-            } else {
-                Write-Log 'uosc: menus patch aborted - no changes written (partial patch would break the menu)'
-            }
-        }
-    }
-} catch {
-    Write-Log "uosc: menus patch failed, continuing anyway - $($_.Exception.Message)"
-}
-
-# uosc transport icons: Material Symbols Rounded uses skip_* ligatures, upstream ships arrow_*. Idempotent.
-# Written only if BOTH skip_* icons are present afterwards; otherwise the file is left untouched and the reason is logged.
-try {
-    $uoscControlsPath = Join-Path $ConfigDir 'scripts\uosc\elements\Controls.lua'
-    if (Test-Path $uoscControlsPath) {
-        $controlsContent = [System.IO.File]::ReadAllText($uoscControlsPath)
-        $ctlPrevOld = "'command:arrow_back_ios:"
-        $ctlPrevNew = "'command:skip_previous:"
-        $ctlNextOld = "'command:arrow_forward_ios:"
-        $ctlNextNew = "'command:skip_next:"
-        $controlsPatched = $controlsContent
-        if ($controlsPatched.Contains($ctlPrevOld)) { $controlsPatched = $controlsPatched.Replace($ctlPrevOld, $ctlPrevNew) }
-        if ($controlsPatched.Contains($ctlNextOld)) { $controlsPatched = $controlsPatched.Replace($ctlNextOld, $ctlNextNew) }
-        if (-not ($controlsPatched.Contains($ctlPrevNew) -and $controlsPatched.Contains($ctlNextNew))) {
-            Write-Log 'uosc: transport-icon patch skipped - prev/next icon anchors not found (unexpected layout)'
-        } elseif ($controlsPatched -cne $controlsContent) {
-            $controlsTmp = "$uoscControlsPath.$([guid]::NewGuid().ToString('N')).tmp"
-            try {
-                [System.IO.File]::WriteAllText($controlsTmp, $controlsPatched, (New-Object System.Text.UTF8Encoding($false)))
-                Move-Item -Path $controlsTmp -Destination $uoscControlsPath -Force
-                Write-Log 'uosc: re-applying Material Symbols transport icons'
-            } finally {
-                Remove-Item $controlsTmp -Force -ErrorAction SilentlyContinue
-            }
-        }
-    }
-} catch {
-    Write-Log "uosc: transport-icon patch failed, continuing anyway - $($_.Exception.Message)"
-}
-
-# uosc open-file menu: Material Symbols has no 'play_circle_outline' ligature (it renders as raw text); 'play_circle' is the same glyph. Idempotent.
-try {
-    $uoscMenusIconPath = Join-Path $ConfigDir 'scripts\uosc\lib\menus.lua'
-    if (Test-Path $uoscMenusIconPath) {
-        $menusIconContent = [System.IO.File]::ReadAllText($uoscMenusIconPath)
-        if ($menusIconContent.Contains("icon = 'play_circle_outline'")) {
-            $menusIconContent = $menusIconContent.Replace("icon = 'play_circle_outline'", "icon = 'play_circle'")
-            $menusIconTmp = "$uoscMenusIconPath.$([guid]::NewGuid().ToString('N')).tmp"
-            try {
-                [System.IO.File]::WriteAllText($menusIconTmp, $menusIconContent, (New-Object System.Text.UTF8Encoding($false)))
-                Move-Item -Path $menusIconTmp -Destination $uoscMenusIconPath -Force
-                Write-Log 'uosc: re-applying open-file menu icon (play_circle)'
-            } finally {
-                Remove-Item $menusIconTmp -Force -ErrorAction SilentlyContinue
-            }
-        }
-    }
-} catch {
-    Write-Log "uosc: open-file icon patch failed, continuing anyway - $($_.Exception.Message)"
-}
-
-# uosc prev/next: seek chapters first, then fall back to playlist/directory. Idempotent.
-# navigate_item takes ignore_chapters so delete-file-prev/next still change the playing file instead of only seeking.
-try {
-    $uoscUtilsPath = Join-Path $ConfigDir 'scripts\uosc\lib\utils.lua'
-    if (Test-Path $uoscUtilsPath) {
-        $utilsContent = [System.IO.File]::ReadAllText($uoscUtilsPath)
-        if ($utilsContent -notmatch 'function navigate_item\(delta, ignore_chapters\)') {
-            $utilsContent = $utilsContent -replace "`r`n", "`n"
-            # Anchor 1: pristine upstream navigate_item, or the previous revision of this patch (upgrade path).
-            $navOld = "---@param delta number`nfunction navigate_item(delta)`n`tif state.has_playlist then return navigate_playlist(delta) else return navigate_directory(delta) end`nend"
-            $navOldV1 = @'
----@param delta number
-function navigate_item(delta)
-    -- Try chapter seek first; fall through to playlist/directory when no
-    -- more chapters exist in that direction.
-    local chapters = mp.get_property_number('chapters') or 0
-    local chapter  = mp.get_property_number('chapter') or 0
-    local target   = chapter + delta
-    if target >= 0 and target < chapters then
-        mp.commandv('add', 'chapter', delta)
-        return true
-    end
-    if state.has_playlist then return navigate_playlist(delta) else return navigate_directory(delta) end
-end
-'@
-            $navOldV1 = $navOldV1 -replace "`r`n", "`n"
-            $navNew = @'
----@param delta number
----@param ignore_chapters? boolean
-function navigate_item(delta, ignore_chapters)
-    -- Try chapter seek first; fall through to playlist/directory when no
-    -- more chapters exist in that direction. delete-file-prev/next pass
-    -- ignore_chapters: they must change the playing file, not just seek.
-    local chapters = mp.get_property_number('chapters') or 0
-    local chapter  = mp.get_property_number('chapter') or 0
-    local target   = chapter + delta
-    if not ignore_chapters and target >= 0 and target < chapters then
-        mp.commandv('add', 'chapter', delta)
-        return true
-    end
-    if state.has_playlist then return navigate_playlist(delta) else return navigate_directory(delta) end
-end
-'@
-            $navNew = $navNew -replace "`r`n", "`n"
-            # Anchor 2: the delete_file_navigate call site (must hit exactly once).
-            $navCallOld = "`tif navigate_item(delta) then"
-            $navCallNew = "`tif navigate_item(delta, true) then"
-            $navAnchor = $null
-            if ($utilsContent.Contains($navOld)) {
-                $navAnchor = $navOld
-            } elseif ($utilsContent.Contains($navOldV1)) {
-                $navAnchor = $navOldV1
-            }
-            if (-not $navAnchor) {
-                Write-Log 'uosc: prev/next patch skipped - navigate_item anchor not found'
-            } elseif (([regex]::Matches($utilsContent, [regex]::Escape($navCallOld))).Count -ne 1) {
-                Write-Log 'uosc: prev/next patch skipped - delete_file_navigate anchor not unique (unexpected layout)'
-            } else {
-                $utilsContent = $utilsContent.Replace($navAnchor, $navNew).Replace($navCallOld, $navCallNew)
-                $utilsTmp = "$uoscUtilsPath.$([guid]::NewGuid().ToString('N')).tmp"
-                try {
-                    [System.IO.File]::WriteAllText($utilsTmp, $utilsContent, (New-Object System.Text.UTF8Encoding($false)))
-                    Move-Item -Path $utilsTmp -Destination $uoscUtilsPath -Force
-                    Write-Log 'uosc: re-applying chapter-aware prev/next'
-                } finally {
-                    Remove-Item $utilsTmp -Force -ErrorAction SilentlyContinue
-                }
-            }
-        }
-    }
-} catch {
-    Write-Log "uosc: prev/next patch failed, continuing anyway - $($_.Exception.Message)"
-}
-
-# uosc local patches: read-only check of the final state. Every block above skips safely when upstream changed,
-# so a skip would otherwise leave an un-patched UI with only a log line; this reports it as one clear WARNING.
-try {
-    $uoscDirCheck = Join-Path $ConfigDir 'scripts\uosc'
-    if (Test-Path $uoscDirCheck) {
-        $uoscChecks = @(
-            @{ Name = 'icon font family'; File = 'lib\ass.lua'; Has = @("'Material Symbols Rounded'"); Lacks = @("'MaterialIconsRound-Regular'") },
-            @{ Name = 'track-menu language names'; File = 'lib\menus.lua'; Has = @('_uosc_lang_names_patched'); Lacks = @() },
-            @{ Name = 'open-file menu icon'; File = 'lib\menus.lua'; Has = @(); Lacks = @("icon = 'play_circle_outline'") },
-            @{ Name = 'transport icons'; File = 'elements\Controls.lua'; Has = @("'command:skip_previous:", "'command:skip_next:"); Lacks = @("'command:arrow_back_ios:", "'command:arrow_forward_ios:") },
-            @{ Name = 'chapter-aware prev/next'; File = 'lib\utils.lua'; Has = @('function navigate_item(delta, ignore_chapters)', 'navigate_item(delta, true)'); Lacks = @() }
-        )
-        $uoscUnpatched = @()
-        foreach ($chk in $uoscChecks) {
-            $chkPath = Join-Path $uoscDirCheck $chk.File
-            $chkOk = Test-Path $chkPath
-            if ($chkOk) {
-                $chkText = [System.IO.File]::ReadAllText($chkPath)
-                foreach ($needle in $chk.Has) { if (-not $chkText.Contains($needle)) { $chkOk = $false } }
-                foreach ($needle in $chk.Lacks) { if ($chkText.Contains($needle)) { $chkOk = $false } }
-            }
-            if (-not $chkOk) { $uoscUnpatched += $chk.Name }
-        }
-        if ($uoscUnpatched.Count -eq 0) {
-            Write-Log "uosc: all $($uoscChecks.Count) local patches verified"
-        } else {
-            Write-Log "uosc: WARNING - local patches NOT in place: $($uoscUnpatched -join ', ') - see the skip messages above (uosc probably changed upstream; add 'uosc' to tools\update-hold.txt to stop further updates until this is fixed)"
-        }
-    }
-} catch {
-    Write-Log "uosc: patch verification failed, continuing anyway - $($_.Exception.Message)"
 }
 
 # Launchers: safety net restoring sole-updater dispatch. Idempotent per file.

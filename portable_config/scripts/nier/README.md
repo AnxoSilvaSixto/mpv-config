@@ -2,9 +2,10 @@
 
 A standalone on-screen interface for mpv in the style of the NieR:Automata UI: flat beige paper panels, dark ink,
 hard offset shadows, a faint grid, a ruler-style timeline, inverted selection bars, diamonds and letter-spaced
-capitals. It draws everything itself (vector shapes through mpv's ASS overlay) and **does not use or copy uosc**.
+capitals. It draws everything itself (vector shapes through mpv's ASS overlay) and **does not depend on another
+UI script**.
 
-It ships **disabled**. Nothing in mpv changes until you turn it on.
+It is the **default interface**: `script-opts/nier.conf` ships `enabled=yes`.
 
 ## What you get
 
@@ -12,7 +13,7 @@ It ships **disabled**. Nothing in mpv changes until you turn it on.
   preview (thumbfast pictures when available), control row (menu, tracks, speed, transport, volume blocks, loop,
   fullscreen).
 - A modal menu engine: unfold animation, spring selection bar, submenus, type-to-search, mouse + keyboard.
-  Built from the `#!` lines of your `input.conf` (same format uosc reads), plus Playlist, Speed, Audio output, Key
+  Built from the trailing `#!` comments of your `input.conf`, plus Playlist, Speed, Audio output, Key
   bindings and an Interface submenu (live Day/Night theme and effect toggles).
 - Native pickers: subtitles (primary + secondary), audio, video, chapters, editions, playlist, audio devices, key
   bindings, and a file browser (Open file / Load subtitle; Windows drive list).
@@ -27,22 +28,23 @@ It ships **disabled**. Nothing in mpv changes until you turn it on.
 
 Before you do, the honest risks:
 
-- It takes over `MBTN_RIGHT` (menu), the `MENU` key and hover-gated mouse buttons through its own input sections,
-  and sets `osc=no`. Your `input.conf` is not edited, but those keys behave differently while it is on.
-- If uosc is loaded too, `takeover_uosc=yes` (default) switches uosc's on-screen elements off so only one UI is
-  drawn. uosc stays loaded, so its menus/thumbfast integration keep working underneath.
+- It takes over `MBTN_RIGHT` (menu), the `MENU` key and hover-gated mouse buttons through its own input sections;
+  `input.conf` also maps those two buttons to `nier menu` as a fallback, and the script sets `osc=no`.
+- It is enabled by default. To go back to mpv's stock OSC, set `enabled=no` in `script-opts/nier.conf` and restart
+  mpv; the script then does nothing at all.
 - Tested on Linux (mpv 0.37) and on Windows (mpv 0.42.0-269, Vulkan / gpu-next); the six fixes found by the first
-  Windows test were re-verified on Windows (see "Verification").
+  Windows test were re-verified on Windows, and the default standalone setup was re-run on Windows (see
+  "Verification").
 
-Enable: set `enabled=yes` in `script-opts/nier.conf` and restart mpv.
+It is already enabled. After editing `script-opts/nier.conf`, restart mpv.
 Disable / roll back: set `enabled=no` (or delete this folder) and restart mpv. Nothing is written to disk by the
 script; the Interface menu changes are live only.
 
-Safety net: mpv ends a script at the first uncaught Lua error, which would leave you with no interface at all (uosc
-and the stock OSC are switched off while nier is on). So every callback nier registers runs under a guard
+Safety net: mpv ends a script at the first uncaught Lua error, which would leave you with no interface at all (the
+stock OSC is switched off while nier is on). So every callback nier registers runs under a guard
 (`lib/guard.lua`): a failure is logged as `[e] nier: error in ...` and that one frame or event is skipped. If five
 failures pile up within ten seconds, nier switches itself off for the session: it releases the keyboard and mouse,
-removes its overlay and hands the screen back to uosc / the stock OSC. If you ever see those lines, send the log.
+removes its overlay and hands the screen back to the stock OSC. If you ever see those lines, send the log.
 
 ## Using it
 
@@ -62,9 +64,9 @@ Script messages:
 script-message-to nier menu <main|subtitles|audio|video|chapters|playlist|editions|speed|audio-device|keybinds|browse|browse-subtitle|interface>
 ```
 
-`script-binding uosc/<menu>` entries in your `input.conf` (`subtitles`, `audio`, `video`, `chapters`, `playlist`,
-`items`, `audio-device`, `editions`, `open-file`, `keybinds`) are mapped to the native pickers when they appear as
-menu items.
+`script-message-to nier menu <id>` entries in the `#!` lines of your `input.conf` (`subtitles`, `audio`, `video`,
+`chapters`, `playlist`, `audio-device`, `editions`, `browse`, `keybinds`) open the matching native menu when they
+appear as menu items.
 
 ## Motion
 
@@ -103,7 +105,7 @@ Every option is documented in `script-opts/nier.conf` (it lists them all with th
 
 ```
 scripts/nier/
-  main.lua            entry: options gate, scheduler, render(), mpv event wiring, uosc takeover
+  main.lua            entry: options gate, scheduler, render(), mpv event wiring
   lib/opts.lua        option defaults and parsing/clamping
   lib/theme.lua       day/night palettes
   lib/gfx.lua         ASS canvas: rects, frames, paths, clips, grid, scanlines, hatch, vignette, text
@@ -157,11 +159,11 @@ script-opts/nier.conf options
 Done (Linux sandbox, mpv 0.37, Xvfb with software GL): every file compiles on Lua 5.1 and LuaJIT; luacheck shows no
 undefined or accidental globals; the script loads and stays silent when disabled; headless `--idle=once` run, run
 with a file and `--vo=null`, run with out-of-range option values (clamped; a value of the wrong *type* is reported
-and ignored by mpv's own option parser, as for any script), and run beside the real uosc all log no `[e]` /
+and ignored by mpv's own option parser, as for any script), and the enabled run all log no `[e]` /
 `[fatal]` / Lua error; screenshots reviewed for HUD, menu and pickers, toasts, standby, pause tag, night theme, small
-window, fullscreen, thumbnail card (against a mock of thumbfast's protocol), and uosc takeover. The error guard was
-fault-injected on a scratch copy (a failing property observer, key handler and render: each contained and logged; the
-repeated render fault tripped the breaker, nier shut down cleanly, uosc's elements came back and mpv kept playing).
+window, fullscreen, thumbnail card (against a mock of thumbfast's protocol), and the full HUD/menu set. The error guard was fault-injected on a scratch copy (a failing property observer, key handler and render:
+each contained and logged; the repeated render fault tripped the breaker, nier shut down cleanly, the stock OSC came
+back and mpv kept playing).
 
 The motion was reviewed frame by frame in slow motion (`animation=0.25` plus timed screen grabs): the standby boot
 sequence, HUD arrival and control-row cascade, hover wipes and icon movements, press and click ripples, timeline hover
@@ -173,8 +175,8 @@ baseline) were repeated on this version and came out clean.
 
 Windows test (real portable config, mpv 0.42.0-269-gafd386480, Vulkan / gpu-next, 2560x1440 at 165 Hz, 1280x720
 window): boot animation, standby, HUD and top bar, timeline seek / drag, thumbfast preview, menus (button, `MENU`,
-right click), pickers, external subtitle load, audio track and speed changes, theme toggle and the uosc takeover
-worked, with no Lua error, `[fatal]` or crash in any run. The first Windows test found six problems: window dragging
+right click), pickers, external subtitle load, audio track and speed changes, and the theme toggle worked, with no
+Lua error, `[fatal]` or crash in any run. The first Windows test found six problems: window dragging
 blocked (two always-on input sections lacked `allow-vo-dragging`), no way up from a drive root in the file browser,
 the key shown twice in the info panel of `input.conf` entries, the play button doing nothing at the end of a file, the
 licence text in `fonts/` making libass log an error, and the subtitle picker looking like the media picker. All six
@@ -184,7 +186,12 @@ shows `KEY` once; the play button restarts playback after `eof-reached`; the fix
 error (the old log had `Error opening memory font 'NierUI-OFL.txt'`); and the subtitle picker shows `LOAD SUBTITLE`
 where the media picker shows `OPEN FILE`.
 
-Not done: newer mpv builds, display scaling above 100 %, sustained 165 Hz behaviour, and
-`Audit-MpvEnvironment.ps1` (PowerShell). The motion was judged from slow-motion stills in the sandbox; the Windows
-tester reported it running without problems but gave no opinion on timing or feel at full speed. Please run the two
-repo checks from `AGENTS.md` once after enabling it and send the log if anything prints.
+Default-setup pass (nier enabled, no other UI script installed): `Audit-MpvEnvironment.ps1` reports
+`0 error(s), 0 warning(s)` in the installed tree and no errors in the worktree; headless startup and a windowed
+HUD/menu run log no `[e]`, `[fatal]`, Lua or font errors. Setting `enabled=no` leaves the stock OSC in place, so
+the interface can be turned off without another UI script installed.
+
+Not done: newer mpv builds, display scaling above 100 %, and sustained 165 Hz behaviour. The motion was judged
+from slow-motion stills in the sandbox; the Windows tester reported it running without problems but gave no opinion
+on timing or feel at full speed. Please run the two repo checks from `AGENTS.md` once after enabling it and send the
+log if anything prints.

@@ -2,7 +2,6 @@
 -- (subtitles, audio, video, chapters, playlist, speed, audio output, key bindings, files).
 local U = require('lib/util')
 local S = require('lib/state')
-local Act = require('lib/actions')
 local Browser = require('lib/browser')
 
 local D = {}
@@ -335,16 +334,8 @@ end
 
 -- input.conf `#!` menu --------------------------------------------------------------------------------------------------------------
 
--- Native replacements for the `script-binding uosc/...` entries people have in their input.conf.
-local NATIVE = {
-    ['uosc/subtitles'] = {submenu = 'subtitles'}, ['uosc/audio'] = {submenu = 'audio'},
-    ['uosc/video'] = {submenu = 'video'}, ['uosc/chapters'] = {submenu = 'chapters'},
-    ['uosc/playlist'] = {submenu = 'playlist'}, ['uosc/items'] = {submenu = 'playlist'},
-    ['uosc/audio-device'] = {submenu = 'audio-device'}, ['uosc/editions'] = {submenu = 'editions'},
-    ['uosc/open-file'] = {submenu = 'browse'}, ['uosc/keybinds'] = {submenu = 'keybinds'},
-    ['uosc/next'] = {action = function() Act.next() end}, ['uosc/prev'] = {action = function() Act.prev() end},
-}
-
+-- Native menu targets: a `script-message-to nier menu <id>` entry in input.conf's `#!` lines opens the matching
+-- submenu instead of showing a raw command in the item details.
 local PREFIXES = {'no%-osd', 'osd%-auto', 'osd%-bar', 'osd%-msg', 'osd%-msg%-bar', 'async', 'sync', 'raw',
     'expand%-properties', 'repeatable', 'nonrepeatable'}
 
@@ -358,8 +349,8 @@ local function native_for(cmd)
             if rest then c = rest; changed = true end
         end
     end
-    local name = c:match('^script%-binding%s+([^%s;]+)%s*$')
-    return name and NATIVE[name] or nil
+    local menu = c:match('^script%-message%-to%s+nier%s+menu%s+([%w%-]+)%s*$')
+    return menu and {submenu = menu} or nil
 end
 
 local function read_input_conf()

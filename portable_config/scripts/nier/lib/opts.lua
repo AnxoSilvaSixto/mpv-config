@@ -7,8 +7,6 @@ local O = {}
 local defaults = {
     -- master switch: the script does nothing at all unless this is yes
     enabled = false,
-    -- when uosc is loaded too, silence its on-screen elements instead of drawing two interfaces
-    takeover_uosc = true,
 
     -- look
     theme = 'day',                    -- day | night

@@ -168,21 +168,31 @@ try {
     if ($activeOldChain.Count -gt 0) { Fail "input.conf has active Alt+h with change-list (should be script-binding only): $($activeOldChain -join '; ')" }
 } catch { Fail "input.conf check failed: $($_.Exception.Message)" }
 
-# fonts: ttf-only
+# fonts and nier assets
 $fontsDir = Join-Path $Root 'portable_config/fonts'
-if (-not (Test-Path $fontsDir)) {
-    Fail 'missing path: portable_config/fonts'
-} else {
-    $iconTtf = Join-Path $fontsDir 'uosc_icons.ttf'
-    $texTtf = Join-Path $fontsDir 'uosc_textures.ttf'
-    $iconOtf = Join-Path $fontsDir 'uosc_icons.otf'
-    if (Test-Path $iconTtf) { Pass 'portable_config/fonts/uosc_icons.ttf exists' }
-    else { Fail 'missing path: portable_config/fonts/uosc_icons.ttf' }
-    if (Test-Path $texTtf) { Pass 'portable_config/fonts/uosc_textures.ttf exists' }
-    else { Fail 'missing path: portable_config/fonts/uosc_textures.ttf' }
-    if (Test-Path $iconOtf) { Fail 'portable_config/fonts/uosc_icons.otf must not exist (ttf-only, re-added otf is a regression)' }
-    else { Pass 'portable_config/fonts contains ttf-only (uosc_icons.otf absent)' }
+if (-not (Test-Path $fontsDir)) { Fail 'missing path: portable_config/fonts' }
+# nier: default interface, bundled fonts and licence
+$nierDir = Join-Path $Root 'portable_config/scripts/nier'
+$nierMain = Join-Path $nierDir 'main.lua'
+$nierConf = Join-Path $Root 'portable_config/script-opts/nier.conf'
+if (Test-Path $nierMain) { Pass 'portable_config/scripts/nier/main.lua exists' }
+else { Fail 'missing path: portable_config/scripts/nier/main.lua' }
+if (Test-Path $nierConf) {
+    $nierConfRaw = Get-Content $nierConf -Raw
+    if ($nierConfRaw -match '(?m)^enabled=yes\s*$') { Pass 'nier.conf ships enabled=yes' }
+    else { Fail 'nier.conf must ship enabled=yes' }
+} else { Fail 'missing path: portable_config/script-opts/nier.conf' }
+$nierFonts = @('nierui-light.ttf', 'nierui-medium.ttf', 'nierui-regular.ttf', 'nierui-semibold.ttf')
+foreach ($font in $nierFonts) {
+    $fontPath = Join-Path $fontsDir $font
+    if (Test-Path $fontPath) { Pass "portable_config/fonts/$font exists" }
+    else { Fail "missing path: portable_config/fonts/$font" }
 }
+$nierLicense = Join-Path $nierDir 'NierUI-OFL.txt'
+if (Test-Path $nierLicense) { Pass 'portable_config/scripts/nier/NierUI-OFL.txt exists' }
+else { Fail 'missing path: portable_config/scripts/nier/NierUI-OFL.txt' }
+if (Test-Path (Join-Path $Root 'portable_config/scripts/uosc')) { Fail 'portable_config/scripts/uosc must not exist (nier is the default UI)' }
+else { Pass 'uosc payload absent (nier is the default UI)' }
 
 # workflow references audit
 $workflowPath = Join-Path $Root '.github/workflows/audit.yml'

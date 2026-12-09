@@ -78,7 +78,7 @@ end
 load_track_selector_mode()
 set_track_selector_mode(track_selector_enabled, false)
 
--- Controller/UOSC uses this message to synchronize the persisted setting.
+-- The controller and menu UI use this message to synchronize the persisted setting.
 mp.register_script_message("set-enabled", function(value)
     local enabled = not (value == "false" or value == "0" or value == "off" or value == "disabled")
     set_track_selector_mode(enabled, true)

@@ -1,7 +1,7 @@
 -- =================================================================================
--- MPV-PC: "UP NEXT" INTERACTIVE (v3.0 — uosc Visual Identity)
--- Owned locally (no upstream sync): palette mirrors script-opts/uosc.conf NieR
--- tokens; geometry is fixed 1920x1080 ASS coords; poll 10Hz early-outs when
+-- MPV-PC: "UP NEXT" INTERACTIVE (v3.0 — NieR palette)
+-- Owned locally (no upstream sync): palette uses the same NieR colour tokens as
+-- the interface; geometry is fixed 1920x1080 ASS coords; poll 10Hz early-outs when
 -- playlist-count==1. Re-check by hand occasionally (no updater coverage).
 -- =================================================================================
 
@@ -14,17 +14,17 @@ local function rgb_to_bgr(hex)
     return hex:sub(5, 6) .. hex:sub(3, 4) .. hex:sub(1, 2)
 end
 
--- NieR:Automata palette (exact uosc.conf tokens)
+-- NieR:Automata palette (shared NieR tokens)
 local opts = {
     enabled      = true,
     trigger_time = 10,
     wrap_limit   = 24,
-    text_color   = rgb_to_bgr("e8dcc7"), -- uosc foreground: warm beige
-    accent_color = rgb_to_bgr("c9944b"), -- uosc match: warm amber
-    sub_color    = rgb_to_bgr("c8c2aa"), -- uosc curtain: mid beige
-    hover_color  = rgb_to_bgr("c9944b"), -- uosc match: warm gold
-    bg_color     = rgb_to_bgr("3a3528"), -- uosc background: dark brown
-    bg_opacity   = "D9",                 -- 85%, matches uosc opacity
+    text_color   = rgb_to_bgr("e8dcc7"), -- warm beige ink
+    accent_color = rgb_to_bgr("c9944b"), -- warm amber accent
+    sub_color    = rgb_to_bgr("c8c2aa"), -- mid beige
+    hover_color  = rgb_to_bgr("c9944b"), -- warm gold hover
+    bg_color     = rgb_to_bgr("3a3528"), -- dark brown panel
+    bg_opacity   = "D9",                 -- 85% panel opacity
 }
 
 local state = {
@@ -137,7 +137,7 @@ local function draw_ui(seconds, show_name, show_ep, is_hovering)
     local cx, cy = 1650, 850
     local ass = "{\\an5}{\\pos(" .. cx .. "," .. cy .. ")}"
     
-    -- uosc visual identity: Default style, arial, no bold, thin border
+    -- NieR style: default, arial, no bold, thin border
     ass = ass .. "{\\rDefault}{\\fnArial}{\\fs32}"
     ass = ass .. "{\\bord1.2}{\\shad0}{\\blur0}{\\3c&H" .. opts.bg_color .. "&}{\\3a&H" .. opts.bg_opacity .. "&}"
     
