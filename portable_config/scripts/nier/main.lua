@@ -1,8 +1,8 @@
 -- nier/main.lua - a vector-drawn, NieR-flavoured on-screen interface for mpv.
 --
 -- Everything is drawn as ASS vector shapes into one OSD overlay and driven by our own input sections, so there
--- is no icon font, no bitmap asset and no dependency on uosc. The script is inert until `enabled=yes` is set in
--- script-opts/nier.conf (see that file for every option).
+-- is no icon font, no bitmap asset and no dependency on another UI script. The script is inert until
+-- `enabled=yes` is set in script-opts/nier.conf (see that file for every option).
 local Opts = require('lib/opts')
 local o = Opts.load()
 
@@ -356,18 +356,6 @@ mp.register_event('file-loaded', function()
     request_render(0)
 end)
 
--- uosc coexistence -----------------------------------------------------------------------------------------------------------
-
-local UOSC_ELEMENTS = 'window_border,buffering_indicator,pause_indicator,top_bar,timeline,controls,volume,idle_indicator,audio_indicator'
-
-local function takeover()
-    if o.takeover_uosc then
-        mp.commandv('script-message-to', 'uosc', 'disable-elements', 'nier', UOSC_ELEMENTS)
-    end
-end
-
-mp.register_script_message('uosc-version', takeover)
-
 -- Start ---------------------------------------------------------------------------------------------------------------------------
 
 Data.init(o)
@@ -429,7 +417,7 @@ end
 
 if o.osd_style then style_osd() end
 
--- the stock on-screen controller would draw underneath us (uosc switches it off by itself)
+-- the stock on-screen controller would draw underneath us
 local osc_before = mp.get_property('osc')
 local function silence_osc()
     mp.set_property('osc', 'no')
@@ -439,7 +427,7 @@ silence_osc()
 mp.add_timeout(0.5, silence_osc)
 
 -- Orderly retreat once the error guard has tripped: release the keyboard and mouse, remove the overlay and give
--- the screen back to uosc / the stock OSC. Every step is attempted on its own.
+-- the screen back to the stock OSC. Every step is attempted on its own.
 give_back = function()
     local function try(fn, ...)
         local ok, err = pcall(fn, ...)
@@ -449,15 +437,11 @@ give_back = function()
     try(I.release_all)
     try(Thumbs.update, nil)
     try(clear_overlay)
-    if o.takeover_uosc then
-        try(mp.commandv, 'script-message-to', 'uosc', 'disable-elements', 'nier', '')   -- an empty list re-enables them
-    end
     if osc_before == 'yes' then
         try(mp.set_property, 'osc', 'yes')
         try(mp.commandv, 'script-message', 'osc-visibility', 'auto', 'no-osd')
     end
 end
 
-takeover()
-mp.add_timeout(0.6, takeover)
+mp.add_timeout(0.6, silence_osc)
 request_render(0)

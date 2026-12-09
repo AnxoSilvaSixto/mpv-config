@@ -11,8 +11,8 @@ C:\mpv\
 │   ├── mpv.conf                  # main config, includes profiles/*.conf
 │   ├── hdr-toys.conf             # auto-generated, never edit
 │   ├── input.conf                # key bindings (Alt+h HDR, Alt+q quality)
-│   ├── scripts/                  # uosc + thumbfast + owned helpers
-│   ├── script-opts/              # uosc, thumbfast, refresh options
+│   ├── scripts/                  # nier UI + thumbfast + owned helpers
+│   ├── script-opts/              # nier, thumbfast, refresh options
 │   ├── shaders/                  # hdr-toys + upscalers (some Git LFS)
 │   └── tools/                    # updater + audit
 ├── updater.bat                   # sole updater entry point
@@ -20,6 +20,8 @@ C:\mpv\
 ```
 
 Binaries, `cache/`, logs, state, and `track-selector-overrides.json` are ignored. Never commit secrets.
+
+The default interface is the NieR:Automata-style UI in `portable_config/scripts/nier`; it is enabled in `script-opts/nier.conf`. See `portable_config/scripts/nier/README.md` for options, menus and the rollback path.
 
 ## Update
 
@@ -29,7 +31,7 @@ Double-click `updater.bat`, or:
 powershell -NoProfile -ExecutionPolicy Bypass -File C:\mpv\portable_config\tools\Update-MpvEnvironment.ps1
 ```
 
-Updates mpv (x86_64-v3), hdr-toys, uosc, thumbfast, anime-build scripts. Never touches `mpv.conf`, `input.conf`, or `script-opts/`. Local patches are re-applied by the updater. Rollback: there is no automatic backup. Restore tracked files with `git checkout -- <path>` and leave `tools/update-state.json` alone (deleting an entry makes the next run overwrite your restore). `mpv.exe` is not in git: reinstall an older release by hand.
+Updates mpv (x86_64-v3), hdr-toys, thumbfast, anime-build scripts. Never touches `mpv.conf`, `input.conf`, or `script-opts/`. Local patches are re-applied by the updater. Rollback: there is no automatic backup. Restore tracked files with `git checkout -- <path>` and leave `tools/update-state.json` alone (deleting an entry makes the next run overwrite your restore). `mpv.exe` is not in git: reinstall an older release by hand.
 
 Optional logon task:
 
@@ -48,4 +50,4 @@ C:\mpv\mpv.com --version
 
 ## Sources
 
-[mpv](https://mpv.io) / [manual](https://mpv.io/manual/master/) — [uosc](https://github.com/tomasklaen/uosc) — [thumbfast](https://github.com/po5/thumbfast) — [hdr-toys](https://github.com/natural-harmonia-gropius/hdr-toys) — [ArtCNN](https://github.com/Artoriuz/ArtCNN)
+[mpv](https://mpv.io) / [manual](https://mpv.io/manual/master/) — [thumbfast](https://github.com/po5/thumbfast) — [hdr-toys](https://github.com/natural-harmonia-gropius/hdr-toys) — [ArtCNN](https://github.com/Artoriuz/ArtCNN)

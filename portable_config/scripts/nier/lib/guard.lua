@@ -1,11 +1,10 @@
 -- nier/lib/guard.lua - keeps one bad frame or event from taking the whole interface down.
 --
 -- mpv ends a script at the first uncaught Lua error in any of its callbacks ("Lua error: ... Exiting"). For this
--- script that would mean the interface vanishing for the rest of the session, after it has already switched uosc
--- and the stock OSC off. Guard.install() therefore wraps every callback the script registers with mpv in a pcall:
--- a failure is logged (once per distinct message) and that one call is skipped. If failures keep coming (LIMIT
--- within WINDOW seconds) the breaker trips and `trip` runs once, so main.lua can release the keyboard and mouse,
--- remove the overlay and hand the screen back.
+-- script that would mean the interface vanishing for the rest of the session. Guard.install() therefore wraps
+-- every callback the script registers with mpv in a pcall: a failure is logged (once per distinct message) and
+-- that one call is skipped. If failures keep coming (LIMIT within WINDOW seconds) the breaker trips and `trip`
+-- runs once, so main.lua can release the keyboard and mouse, remove the overlay and hand the screen back.
 local Guard = {}
 
 local WINDOW, LIMIT = 10, 5     -- this many failures within this many seconds trip the breaker
