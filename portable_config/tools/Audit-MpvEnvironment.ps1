@@ -191,8 +191,12 @@ foreach ($font in $nierFonts) {
 $nierLicense = Join-Path $nierDir 'NierUI-OFL.txt'
 if (Test-Path $nierLicense) { Pass 'portable_config/scripts/nier/NierUI-OFL.txt exists' }
 else { Fail 'missing path: portable_config/scripts/nier/NierUI-OFL.txt' }
-if (Test-Path (Join-Path $Root 'portable_config/scripts/uosc')) { Fail 'portable_config/scripts/uosc must not exist (nier is the default UI)' }
-else { Pass 'uosc payload absent (nier is the default UI)' }
+$uoscLeftovers = @()
+if (Test-Path (Join-Path $Root 'portable_config/scripts/uosc')) { $uoscLeftovers += 'scripts/uosc' }
+if (Test-Path (Join-Path $Root 'portable_config/fonts/uosc_icons.ttf')) { $uoscLeftovers += 'fonts/uosc_icons.ttf' }
+if (Test-Path (Join-Path $Root 'portable_config/fonts/uosc_textures.ttf')) { $uoscLeftovers += 'fonts/uosc_textures.ttf' }
+if ($uoscLeftovers.Count -gt 0) { Fail ("uosc leftovers must not exist (nier is the default UI): " + ($uoscLeftovers -join ', ')) }
+else { Pass 'uosc payload and fonts absent (nier is the default UI)' }
 
 # workflow references audit
 $workflowPath = Join-Path $Root '.github/workflows/audit.yml'
