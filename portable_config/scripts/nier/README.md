@@ -31,8 +31,8 @@ Before you do, the honest risks:
   and sets `osc=no`. Your `input.conf` is not edited, but those keys behave differently while it is on.
 - If uosc is loaded too, `takeover_uosc=yes` (default) switches uosc's on-screen elements off so only one UI is
   drawn. uosc stays loaded, so its menus/thumbfast integration keep working underneath.
-- Tested on Linux (mpv 0.37) and, for the previous version, on Windows (mpv 0.42.0-255, Vulkan / gpu-next); the
-  fixes made after that Windows test have only been checked on Linux (see "Verification").
+- Tested on Linux (mpv 0.37) and on Windows (mpv 0.42.0-269, Vulkan / gpu-next); the six fixes found by the first
+  Windows test were re-verified on Windows (see "Verification").
 
 Enable: set `enabled=yes` in `script-opts/nier.conf` and restart mpv.
 Disable / roll back: set `enabled=no` (or delete this folder) and restart mpv. Nothing is written to disk by the
@@ -171,17 +171,20 @@ variants (`animation=4`, then `flourish`, `boot_animation` and `ambient_motion` 
 a headless A/B on a copy of the repo config (nier enabled: no new `[e]` / `[fatal]` / Lua error line against the
 baseline) were repeated on this version and came out clean.
 
-Windows test (previous version, real portable config, mpv 0.42.0-255, Vulkan / gpu-next, 2560x1440 at 165 Hz): boot
-animation, standby, HUD and top bar, timeline seek / drag, thumbfast preview, menus (button, `MENU`, right click),
-pickers, external subtitle load, audio track and speed changes, theme toggle and the uosc takeover worked, with no Lua
-error, `[fatal]` or crash in any run. It found six problems, all fixed in this version: window dragging blocked (two
-always-on input sections lacked `allow-vo-dragging`), no way up from a drive root in the file browser, the key shown
-twice in the info panel of `input.conf` entries, the play button doing nothing at the end of a file, the licence
-text in `fonts/` making libass log an error, and the subtitle picker looking like the media picker. Each was
-reproduced in the sandbox where that is possible (the drag test sends real X pointer events under a window manager and
-compares the window position with plain mpv; the drive root runs against a fake Windows file system) and passes now.
+Windows test (real portable config, mpv 0.42.0-269-gafd386480, Vulkan / gpu-next, 2560x1440 at 165 Hz, 1280x720
+window): boot animation, standby, HUD and top bar, timeline seek / drag, thumbfast preview, menus (button, `MENU`,
+right click), pickers, external subtitle load, audio track and speed changes, theme toggle and the uosc takeover
+worked, with no Lua error, `[fatal]` or crash in any run. The first Windows test found six problems: window dragging
+blocked (two always-on input sections lacked `allow-vo-dragging`), no way up from a drive root in the file browser,
+the key shown twice in the info panel of `input.conf` entries, the play button doing nothing at the end of a file, the
+licence text in `fonts/` making libass log an error, and the subtitle picker looking like the media picker. All six
+were reproduced in the sandbox where that is possible, fixed, and then re-verified on that Windows setup: dragging
+moved the window from both the top bar and the video; `C:/` now goes up to the `This PC` drive list; the info panel
+shows `KEY` once; the play button restarts playback after `eof-reached`; the fixed logs contain no memory-font
+error (the old log had `Error opening memory font 'NierUI-OFL.txt'`); and the subtitle picker shows `LOAD SUBTITLE`
+where the media picker shows `OPEN FILE`.
 
-Not done: re-running those fixes on Windows, newer mpv builds, display scaling above 100 %, sustained 165 Hz
-behaviour, and `Audit-MpvEnvironment.ps1` (PowerShell). The motion was judged from slow-motion stills in the
-sandbox; the Windows tester reported it running without problems but gave no opinion on timing or feel at full speed.
-Please run the two repo checks from `AGENTS.md` once after enabling it and send the log if anything prints.
+Not done: newer mpv builds, display scaling above 100 %, sustained 165 Hz behaviour, and
+`Audit-MpvEnvironment.ps1` (PowerShell). The motion was judged from slow-motion stills in the sandbox; the Windows
+tester reported it running without problems but gave no opinion on timing or feel at full speed. Please run the two
+repo checks from `AGENTS.md` once after enabling it and send the log if anything prints.
