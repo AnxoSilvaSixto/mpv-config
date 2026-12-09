@@ -35,8 +35,7 @@ Sole updater: `updater.bat` → `tools/Update-MpvEnvironment.ps1`. Safe to run e
 1. Read this + target file + `README.md` + `.gitignore` + `.gitattributes`.
 2. `git status` — never `git add -A`.
 3. Minimal edit, then verify:
-   - `powershell -File portable_config/tools/Audit-MpvEnvironment.ps1` → 0 errors
-   - `mpv.com --config-dir=portable_config --idle=once --force-window=no --no-terminal` → no `[e]`/`[fatal]`/`lua error`
+   - `powershell -File portable_config/tools/Audit-MpvEnvironment.ps1` → 0 errors; it runs a bounded mpv startup smoke test and fails on `[e]`/`[fatal]`/Lua errors
    - `git status --porcelain` shows only intended files
 
 ## Gotchas
