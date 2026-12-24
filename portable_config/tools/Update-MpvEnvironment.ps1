@@ -140,11 +140,23 @@ function Update-Mpv {
         $archivePath = Join-Path $WorkDir $asset.name
         Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archivePath -UseBasicParsing
 
+        # GitHub publishes a SHA-256 for every release asset: refuse an archive that does not match it.
+        $expected = "$($asset.digest)" -replace '^sha256:', ''
+        if ($expected -notmatch '^[0-9a-fA-F]{64}$') { throw "no SHA-256 published for $($asset.name) - not installing it" }
+        if ((Get-FileHash -Path $archivePath -Algorithm SHA256).Hash -ne $expected) { throw "SHA-256 mismatch for $($asset.name) - not installing it" }
+
         $extractDir = Join-Path $WorkDir 'mpv-extract'
         Remove-Item $extractDir -Recurse -Force -ErrorAction SilentlyContinue
         & $SevenZip x $archivePath "-o$extractDir" -y | Out-Null
         if ($LASTEXITCODE -ne 0) {
             throw "7-Zip exited with code $LASTEXITCODE (1 = warning, 2 = fatal error) - not installing a possibly partial extract"
+        }
+
+        # Keep the build that works today. To roll back, close mpv and copy this file over mpv.exe.
+        $currentExe = Join-Path $MpvRoot 'mpv.exe'
+        if (Test-Path $currentExe) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $ConfigDir 'cache') | Out-Null
+            Copy-Item $currentExe (Join-Path $ConfigDir 'cache\mpv.previous.exe') -Force -ErrorAction Stop
         }
 
         # Never overwrite portable_config; skip upstream docs/installer/launchers. /R:2 /W:2 = give up on a locked file after ~4 s.
@@ -160,6 +172,7 @@ function Update-Mpv {
     } catch {
         # Any failure here just skips this component for today; it never stops hdr-toys/thumbfast below.
         Write-Log "mpv: FAILED - $($_.Exception.Message)"
+        $script:Failed = $true
         return $false
     }
 }
@@ -240,6 +253,7 @@ function Update-GitFolder {
         return $true
     } catch {
         Write-Log "$Repo`: FAILED - $($_.Exception.Message)"
+        $script:Failed = $true
         return $false
     }
 }
@@ -889,16 +903,16 @@ try {
 
 # Housekeeping: never blocks state save.
 try {
-    # Shader cache >30d, watch-later >7d, log >500 lines.
+    # Shader cache >30d, watch-later >90d, log >500 lines.
     $shaderCacheDir = Join-Path $ConfigDir 'cache\shaders_cache'
     if (Test-Path $shaderCacheDir) {
         Get-ChildItem $shaderCacheDir -File | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force -ErrorAction SilentlyContinue
     }
 
-    # Clean watch-later >7d
+    # Clean watch-later >90d
     $watchLaterDir = Join-Path $ConfigDir 'cache\watch_later'
     if (Test-Path $watchLaterDir) {
-        Get-ChildItem $watchLaterDir -File | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-7) } | Remove-Item -Force -ErrorAction SilentlyContinue
+        Get-ChildItem $watchLaterDir -File | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-90) } | Remove-Item -Force -ErrorAction SilentlyContinue
     }
 
     # Rotate log >500 lines, keep last 400
@@ -917,3 +931,5 @@ Write-Log "=== update run finished ==="
     $Mutex.ReleaseMutex()
     $Mutex.Dispose()
 }
+# updater.bat keeps its window open on a non-zero code, and Task Scheduler shows it as the last result.
+if ($script:Failed) { exit 1 }

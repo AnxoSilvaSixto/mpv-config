@@ -24,8 +24,8 @@ Sole updater: `updater.bat` → `tools/Update-MpvEnvironment.ps1`. Safe to run e
 
 ## Config
 
-- `mpv.conf`: `vo=gpu-next`, `vulkan`, `hwdec=auto-safe`, `high-quality`. Scalers: `spline36`/`ewa_lanczossharp`/`hermite` (+`mitchell` in Downscale), antiring 0.7, `dither=fruit`, `rgba16hf`. Include order: hdr-toys → res → colorspace → maxquality. `[ending]` + auto-save-state co-own quit-save (last 60s = no save). `reset-on-next-file` includes `hue` + `sub-speed`.
-- Res profiles (`profiles/res.conf`): SD (<700) ArtCNN_C4F16, 720p (700-739) ArtCNN_C4F32, fractional (740-1339) ravu, near-native (1340-1439) minimal, downscale (≥1440) mitchell. All `profile-restore=copy`, nil-guarded.
+- `mpv.conf`: `vo=gpu-next`, `vulkan`, `hwdec=auto-safe`, `high-quality`. Scalers: `spline36`/`ewa_lanczossharp`/`hermite` (+`mitchell` in Downscale), antiring 0.7, `dither=fruit`, `rgba16hf`. Include order: hdr-toys → maxquality → res → colorspace (auto profiles run in reverse order, so the first include wins). `[ending]` + auto-save-state co-own quit-save (last 60s = no save). `reset-on-next-file` includes `hue` + `sub-speed`.
+- Res profiles (`profiles/res.conf`): SD (<700) ArtCNN_C4F16, 720p (700-739, or 1280-wide scope) ArtCNN_C4F32, fractional (740-1339) ravu, near-native (1340-1439) minimal, downscale (≥1440) mitchell. All `profile-restore=copy`, nil-guarded.
 - `input.conf`: keep `MBTN_RIGHT`+`MENU` → `nier menu` fallbacks. `#!` comments build the menu. `Alt+h` hdr-toggle, `Alt+q` MaxQuality, `Alt+n` nlmeans, `Alt+d` deband, `z/Z` chapters. `Alt+g` retired.
 - `script-opts`: `nier.conf` (default UI, enabled), thumbfast 400px `mobius` `hwdec=yes`, changerefresh must keep `165` in `rates`.
 - Shaders/scripts: never hand-edit `hdr-toys/`. thumbfast is vendored via the updater; nier is first-party and ships enabled.

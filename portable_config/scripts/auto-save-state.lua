@@ -1,5 +1,5 @@
 -- auto-save-state.lua - owned locally, frozen (not auto-synced). Saves position every 1s.
--- Respects [ending]: no writes in the last 60s.
+-- Respects [ending]: no writes in the last 60s, and the position saved before them is dropped.
 local options = {
     timer_enabled = true,
     auto_save_interval = 1,
@@ -25,10 +25,19 @@ local eof_reached
 -- True only between file-loaded and unload. With autocreate-playlist, mpv first loads the opened file as a folder
 -- placeholder and unloads it again before playback; saving in that pass replaced the stored position with 0.
 local ready = false
+local dropped = false
 
 local function save()
     if not ready then return end
-    if in_ending_window() then return end
+    if in_ending_window() then
+        -- The last minute counts as watched. Keeping the older position would reopen the file at the credits.
+        if not dropped and loaded_file_path then
+            mp.commandv("delete-watch-later-config", loaded_file_path)
+            dropped = true
+        end
+        return
+    end
+    dropped = false
     if not idle and (not eof_reached or eof_reached and not options.delete_finished) then
         mp.command("write-watch-later-config")
     end
@@ -53,6 +62,7 @@ mp.register_event("file-loaded", function()
     if interval <= 0 then interval = 1 end
     timer.timeout = interval
     ready = true
+    dropped = false
     timer_state(true)
     save()
 end)
