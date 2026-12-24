@@ -294,6 +294,9 @@ Update-GitFolder -Repo $AnimeBuildRepo -StateKey 'animebuild' -RepoBranch $Anime
        Header = "-- Source: Chinna95P/mpv-anime-build (scripts/mpvSockets.lua)`r`n" }
     @{ Source = 'scripts\skip_intro.lua'; Dest = 'scripts\media\skip_intro.lua'; IsDir = $false;
        Transforms = @(
+           # nier turns mpv's message style into a filled box, which blurs this text: go back to the plain style, in nier's font.
+           @{ Find = '\{\\\\fnSource Sans Pro\}'; Replace = '{\\rDefault}{\\fnNierUI SemiBold}'; Required = $true }
+           @{ Find = 'FFFF00'; Replace = '4b94c9'; Required = $true }
            @{ Find = 'FF00FF'; Replace = '3f5a9c'; Required = $true }
            @{ Find = '00FF00'; Replace = 'abc2c9'; Required = $true }
            @{ Find = '0099FF'; Replace = '48628a'; Required = $true }

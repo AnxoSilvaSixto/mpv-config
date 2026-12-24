@@ -25,9 +25,9 @@ function Ov.heading(ctx, x, y, w, label, col)
     col = col or P.ink
     c:diamond(x + px(4), y, px(3.5), col, 1)
     local tw = c:text(x + px(14), y, upper(label), {font = 'semibold', size = fs(12), color = col, sp = px(2.2)})
-    local lx = x + px(14) + tw + px(10)
+    local lx = floor(x + px(14) + tw + px(10) + 0.5)
     if x + w - lx > px(6) then
-        c:rect(lx, y - ctx.line / 2, x + w - lx - px(4), ctx.line, col, 0.45)
+        c:rect(lx, U.edge(y - ctx.line / 2), x + w - lx - px(4), ctx.line, col, 0.45)
         c:rect(x + w - ctx.line, y - px(3), ctx.line, px(6), col, 0.45)
     end
 end
@@ -141,7 +141,7 @@ function Ov.idle(ctx)
     local m2e = m2 + (1 - fp) * px(46)                                   -- the frame grows out from the middle
     c:frame(m2e, m2e, W - 2 * m2e, H - 2 * m2e, line, P.ink, 0.16 * fp)
     local rw = W - 2 * (m + px(60))
-    if rw > px(100) then
+    if rw > px(100) and H / 2 > px(285) then          -- in a very low window the hints reach down to it
         c:ticks(m + px(60), H - m - px(8), rw * ease.out_cubic(seg(age, 0.45, 1.0)), px(12), px(4), line, P.ink, 0.35, -1, 5, px(8))
     end
 
@@ -191,8 +191,8 @@ function Ov.idle(ctx)
     end
     local hl = px(230)
     local rl = (hl - r - px(30)) * ease.out_cubic(seg(age, 1.3, 1.7))
-    c:rect(cx - r - px(30) - rl, cy - line / 2, rl, line, P.ink, 0.4)
-    c:rect(cx + r + px(30), cy - line / 2, rl, line, P.ink, 0.4)
+    c:rect(cx - r - px(30) - rl, U.edge(cy - line / 2), rl, line, P.ink, 0.4)
+    c:rect(cx + r + px(30), U.edge(cy - line / 2), rl, line, P.ink, 0.4)
     local es = pop(seg(age, 1.65, 1.9))
     c:diamond(cx - hl, cy, px(3.5) * es, P.ink, 0.7)
     c:diamond(cx + hl, cy, px(3.5) * es, P.ink, 0.7)
@@ -245,7 +245,7 @@ function Ov.idle(ctx)
         local n_typed = min(U.utf8_len(sub), max(0, floor((age - 1.5) * 28)))
         local full = Font.width('regular', sub, sub_f, sub_sp)
         local cur_x = cx - full / 2 + Font.width('regular', U.utf8_sub(sub, n_typed), sub_f, sub_sp) + px(3)
-        c:rect(cur_x, sy - px(7), px(7), px(14), P.ink, 0.8)
+        c:rect(floor(cur_x + 0.5), sy - px(7), px(7), px(14), P.ink, 0.8)
     end
 
     -- hints
@@ -254,13 +254,13 @@ function Ov.idle(ctx)
     local hints = {{'RIGHT CLICK', 'MENU'}, {'DROP A FILE', 'PLAY'}}
     local total, widths = 0, {}
     for i, h in ipairs(hints) do
-        local w1 = Font.width('semibold', h[1], hint_fs, hint_sp) + px(18)
-        local w2 = Font.width('regular', h[2], hint_fs, hint_sp)
+        local w1 = floor(Font.width('semibold', h[1], hint_fs, hint_sp) + 0.5) + px(18)      -- whole pixels: sharp blocks
+        local w2 = floor(Font.width('regular', h[2], hint_fs, hint_sp) + 0.5)
         widths[i] = {w1, w2}
         total = total + w1 + px(12) + w2
     end
     total = total + px(44) * (#hints - 1)
-    local hxx = cx - total / 2
+    local hxx = floor(cx - total / 2)
     for i, h in ipairs(hints) do
         local w1, w2 = widths[i][1], widths[i][2]
         local hp = ease.out_cubic(seg(age, 1.9 + (i - 1) * 0.18, 2.3 + (i - 1) * 0.18))
@@ -321,9 +321,9 @@ function Ov.pause_flash(ctx)
     if fancy then
         -- the icon morphs from the opposite state into the new one
         local m = U.ease.out_cubic(U.seg(age, 0.02, 0.32))
-        Icons.morph(c, cx, cy, size * 0.62, U.mix(P.ink, P.paper, inv), 1, {p = flash.kind == 'pause' and m or (1 - m)})
+        Icons.draw(c, 'morph', cx, cy, size * 0.62, U.mix(P.ink, P.paper, inv), 1, {p = flash.kind == 'pause' and m or (1 - m)}, true)
     else
-        Icons.draw(c, flash.kind, cx, cy, size * 0.62, P.ink, 1)
+        Icons.draw(c, flash.kind, cx, cy, size * 0.62, P.ink, 1, nil, true)
     end
     local grow = px(46) * U.ease.out_cubic(min(1, age / 0.5))
     local bs = size + px(14) + grow
@@ -338,9 +338,13 @@ local tag = {on = false, t0 = 0}
 
 function Ov.pause_tag(ctx)
     local want = ctx.o.pause_indicator and S.pause and not S.idle and not S.eof and ctx.vis_top < 0.3
-    if want and not tag.on then tag.t0 = ctx.now end
+    if want and not tag.on then
+        tag.t0 = ctx.now
+        if ctx.A.get('pause_tag', 0) < 0.02 then ctx.A.set('pause_tag:x', 0) end      -- in from the edge every time
+    end
     tag.on = want and true or false
-    local a = ctx.A.smooth('pause_tag', want and 1 or 0, 14)
+    -- the title bar comes in over the same corner: the tag is gone before two texts could be read through each other
+    local a = ctx.A.smooth('pause_tag', want and 1 or 0, 14) * (1 - min(1, ctx.vis_top / 0.3))
     if a < 0.02 then return end
     local c, P, px, fs, line = ctx.c, ctx.P, ctx.px, ctx.fs, ctx.line
     local fancy = ctx.o.flourish
@@ -361,7 +365,7 @@ function Ov.pause_tag(ctx)
     c:rect(x, y, w, h, U.mix(P.paper, P.ink, inked), 0.96)
     c:frame(x, y, w, h, line, P.ink, 0.95)
     c:rect(x, y, bs, h, P.ink, 1)
-    Icons.morph(c, x + bs / 2, y + h / 2, px(17), P.paper, 1, {p = fancy and U.ease.out_cubic(U.seg(age, 0.05, 0.35)) or 1})
+    Icons.draw(c, 'morph', x + bs / 2, y + h / 2, px(17), P.paper, 1, {p = fancy and U.ease.out_cubic(U.seg(age, 0.05, 0.35)) or 1})
     c:text(x + bs + px(16), y + h / 2, label, {font = 'semibold', size = f, color = U.mix(P.ink, P.paper, inked), sp = sp,
         ops = (fancy and age < 0.6) and function(i) return U.seg((age - 0.15) * 24, i - 1, i) end or nil})
     if fancy then
@@ -381,15 +385,15 @@ end
 
 function Ov.buffering(ctx)
     local want = S.buffering and not S.idle
-    local a = ctx.A.smooth('buffering', want and 1 or 0, 10)
+    local a = ctx.A.smooth('buffering', want and 1 or 0, 10, nil, not want and 0.2 or nil)
     if a < 0.02 then return end
     ctx.A.keep_alive()
     local c, P, px, fs = ctx.c, ctx.P, ctx.px, ctx.fs
     local label = 'BUFFERING'
     local f, sp = fs(13), px(3)
     local tw = Font.width('semibold', label, f, sp)
-    local w, h = px(54) + tw + px(26), px(42)
-    local x, y = (ctx.W - w) / 2, ctx.H * 0.5 - h / 2
+    local w, h = px(54) + floor(tw + 0.5) + px(26), px(42)
+    local x, y = floor((ctx.W - w) / 2), floor((ctx.H - h) / 2)
     c:push_a(a)
     if ctx.o.shadows then c:rect(x + px(4), y + px(4), w, h, P.ink, 0.22) end
     c:rect(x, y, w, h, P.paper, 0.96)
@@ -399,7 +403,7 @@ function Ov.buffering(ctx)
         local d = (phase - i) % 4
         local k = d < 1 and (1 - d) or 0
         local s = px(8)
-        c:rect(x + px(16) + i * px(12), y + h / 2 - s / 2, s, s, P.ink, 0.25 + 0.75 * k)
+        c:rect(x + px(16) + i * px(12), U.edge(y + (h - s) / 2), s, s, P.ink, 0.25 + 0.75 * k)
     end
     c:text(x + px(54), y + h / 2, label, {font = 'semibold', size = f, color = P.ink, sp = sp})
     c:pop_a()
@@ -407,7 +411,7 @@ end
 
 -- Tooltips -------------------------------------------------------------------------------------------------------
 
-local tip = {id = nil, t0 = 0, last = nil, was = 0, t_show = nil}
+local tip = {id = nil, t0 = 0, last = nil, was = false, t_show = 0, seen = -10, quick = false}
 
 -- unfold (0..1, nil = fully open): the chip grows out from its middle and the text is revealed with it
 local function chip(ctx, cx, anchor_y, text, below, alpha, unfold)
@@ -415,8 +419,8 @@ local function chip(ctx, cx, anchor_y, text, below, alpha, unfold)
     local f, sp = fs(12), px(1.6)
     text = upper(text)
     local tw = Font.width('medium', text, f, sp)
-    local w, h = tw + px(22), px(26)
-    local x = U.clamp(cx - w / 2, px(8), ctx.W - px(8) - w)
+    local w, h = floor(tw + 0.5) + px(22), px(26)
+    local x = floor(U.clamp(cx - w / 2, px(16), ctx.W - px(16) - w) + 0.5)
     local y = below and (anchor_y + px(8)) or (anchor_y - px(8) - h)
     local we = (unfold and unfold < 1) and max(1, w * unfold) or w
     local xe = x + (w - we) / 2
@@ -429,26 +433,33 @@ local function chip(ctx, cx, anchor_y, text, below, alpha, unfold)
     c:pop_a()
 end
 
--- Button label that appears after the pointer rests on a control for a moment.
+-- Button label that appears after the pointer rests on a control for a moment. While one is up the next control shows
+-- its own at once: the label then follows the pointer along the row instead of leaving and coming back.
 function Ov.tooltip(ctx)
+    local A = ctx.A
     local t = ctx.tip
     local id = t and t.id or nil
-    if id ~= tip.id then tip.id, tip.t0 = id, ctx.now end
-    if t then tip.last = t end
-    local want = (t and (ctx.now - tip.t0) > 0.32) and 1 or 0
-    if want == 1 and tip.was ~= 1 then tip.t_show = ctx.now end
-    tip.was = want
-    local a = ctx.A.smooth('tip', want, 22)
-    if t and want == 0 then ctx.A.keep_alive() end   -- the delay itself needs a frame to end
-    if a < 0.02 then
-        if not t then tip.last = nil end
-        return
+    if id ~= tip.id then
+        tip.id, tip.t0, tip.quick = id, ctx.now, id ~= nil and ctx.now - tip.seen < 0.25
     end
+    local show = t ~= nil and (tip.quick or ctx.now - tip.t0 > 0.32)
+    if t and not show then ctx.wake(max(0, 0.32 - (ctx.now - tip.t0)) + 0.005) end      -- the end of the wait needs a frame
+    if show then
+        if not tip.was then
+            tip.t_show = tip.quick and -10 or ctx.now
+            if tip.quick then A.set('tip', 1) end
+        end
+        tip.seen = ctx.now
+        tip.last = t
+        -- above the panel, not above the button: there it would hide the timeline and the time next to it
+        if not t.below and ctx.bottom_top then t.y = min(t.y, ctx.bottom_top) end
+    end
+    tip.was = show
+    local a = A.smooth('tip', show and 1 or 0, 22, nil, not show and 0.2 or nil)
+    if a < 0.02 then return end
     local l = tip.last
     if l then
-        local unfold
-        if ctx.o.flourish and tip.t_show then unfold = U.ease.out_cubic(ctx.A.prog(tip.t_show, 0.2)) end
-        chip(ctx, l.x, l.y, l.text, l.below, a, unfold)
+        chip(ctx, l.x, l.y, l.text, l.below, a, ctx.o.flourish and U.ease.out_cubic(A.prog(tip.t_show, 0.2)) or nil)
     end
 end
 
@@ -492,7 +503,7 @@ function Ov.timeline_tip(ctx)
 
     if card then
         local w, h = pw + pad * 2, pad + ph + px(6) + cap
-        local x = floor(U.clamp(tl_last.x - w / 2, px(8), ctx.W - px(8) - w))
+        local x = floor(U.clamp(tl_last.x - w / 2, px(16), ctx.W - px(16) - w))        -- never wider out than the panel
         local y = floor(tl_last.top - px(8) - h)
         ctx.tip_box = {x = x, y = y, w = w, h = h}
         local wx, wy = x + pad, y + pad
@@ -500,8 +511,10 @@ function Ov.timeline_tip(ctx)
         if ctx.o.shadows then c:rect(x + px(4), y + px(4), w, h, P.ink, 0.22) end
         c:rect(x, y, w, h, P.paper, 1)
         c:frame(x, y, w, h, line, P.ink, 0.95)
-        c:rect(wx, wy, pw, ph, P.ink, 1)
-        c:hatch(wx, wy, pw, ph, px(12), line, P.paper, 0.08, 0)
+        -- the well is dark in both themes: until the picture arrives a light one would flash in the night theme
+        local light = Ov.bright(P)
+        c:rect(wx, wy, pw, ph, light == P.paper and P.ink or P.paper3, 1)
+        c:hatch(wx, wy, pw, ph, px(12), line, light, 0.08, 0)
         c:brackets(wx - px(4), wy - px(4), pw + px(8), ph + px(8), px(9), line, P.ink, 0.8)
         local ty = wy + ph + px(6) + cap / 2
         c:text(x + pad, ty, time_txt, {font = 'semibold', size = f1, color = P.ink, sp = sp1})
@@ -510,7 +523,7 @@ function Ov.timeline_tip(ctx)
             local ch_txt = Font.fit('regular', upper(chapter), f2, avail, sp2)
             c:text(x + w - pad, ty, ch_txt, {font = 'regular', size = f2, color = P.mute, an = 6, sp = sp2})
         end
-        local nx = U.clamp(tl_last.x, x + px(14), x + w - px(14))
+        local nx = floor(U.clamp(tl_last.x, x + px(14), x + w - px(14)))
         c:rect(nx - px(5), y + h, px(10), line, P.paper, 1)
         c:pop_a()
         -- the picture is a bitmap that cannot fade: only ask for it once the card around it is solid
@@ -525,16 +538,16 @@ function Ov.timeline_tip(ctx)
     Thumbs.update(nil)
     local ch_txt = chapter and Font.fit('regular', upper(chapter), f2, px(300), sp2) or nil
     local w2 = ch_txt and Font.width('regular', ch_txt, f2, sp2) or 0
-    local w = max(w1, w2) + px(26)
+    local w = floor(max(w1, w2) + 0.5) + px(26)
     local h = ch_txt and px(52) or px(32)
-    local x = U.clamp(tl_last.x - w / 2, px(8), ctx.W - px(8) - w)
+    local x = floor(U.clamp(tl_last.x - w / 2, px(16), ctx.W - px(16) - w))
     local y = tl_last.top - px(8) - h
     ctx.tip_box = {x = x, y = y, w = w, h = h}
     c:push_a(a)
     if ctx.o.shadows then c:rect(x + px(4), y + px(4), w, h, P.ink, 0.22) end
     c:rect(x, y, w, h, P.paper, 1)
     c:frame(x, y, w, h, line, P.ink, 0.95)
-    c:rect(x + w / 2 - px(5), y + h, px(10), line, P.paper, 1)
+    c:rect(U.edge(x + (w - px(10)) / 2), y + h, px(10), line, P.paper, 1)
     c:text(x + w / 2, y + (ch_txt and px(18) or h / 2), time_txt, {font = 'semibold', size = f1, color = P.ink, an = 5, sp = sp1})
     if ch_txt then
         c:text(x + w / 2, y + px(37), ch_txt, {font = 'regular', size = f2, color = P.mute, an = 5, sp = sp2})

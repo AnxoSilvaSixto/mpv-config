@@ -74,10 +74,20 @@ local function rebuild(f, keep)
     local cur = keep and f.view and f.view[f.sel] or nil
     local def = f.def
     f.items = def.build and (def.build(f) or {}) or (def.items or {})
+    -- Every row gets a key of its own for the state it keeps between frames. Titles alone do not do: the key bindings
+    -- list has one row per key, so a command with three keys is there three times under the same name.
+    local seen = {}
+    for _, it in ipairs(f.items) do
+        if not it.separator then
+            local k = it.id or it.title or ''
+            seen[k] = (seen[k] or 0) + 1
+            it.row_key = seen[k] == 1 and k or (k .. '\0' .. seen[k])
+        end
+    end
     refilter(f)
     if cur then
         for i, it in ipairs(f.view) do
-            if (cur.id and it.id == cur.id) or (not cur.id and it.title == cur.title) then f.sel = i; break end
+            if it.row_key and it.row_key == cur.row_key then f.sel = i; break end
         end
     end
 end
@@ -322,12 +332,13 @@ local function info_layout(ctx, f, dw)
         for k, ln in ipairs(lines) do
             text(x, y + (k - 0.5) * lh, ln, {font = 'medium', size = tsz, color = P.ink, valign = 'mixed'})
         end
-        y = y + #lines * lh + px(10)
-        cmds[#cmds + 1] = {rule = true, x = x, y = y, w = w}
-        y = y + px(14)
+        y = floor(y + #lines * lh + 0.5) + px(10)
         local rows = {}
         if item.hint and item.hint ~= '' then rows[#rows + 1] = {item.key_label or 'Value', item.hint} end
         for _, d in ipairs(item.details or {}) do rows[#rows + 1] = d end
+        local about = item.description ~= '' and item.description
+        if #rows > 0 or about then cmds[#cmds + 1] = {rule = true, x = x, y = y, w = w} end
+        y = y + px(14)
         local lsz, vsz = fs(11), fs(13.5)
         for _, r in ipairs(rows) do
             text(x, y + px(8), upper(r[1]), {font = 'semibold', size = lsz, color = P.mute, sp = px(1.6)})
@@ -338,10 +349,10 @@ local function info_layout(ctx, f, dw)
             end
             y = y + max(px(22), #vl * line_height(vsz) * 0.9 + px(4))
         end
-        if item.description and item.description ~= '' then
-            y = y + px(6)
+        if about then
+            if #rows > 0 then y = y + px(6) end
             local dsz = fs(13)
-            local dl = G.wrap('regular', item.description, dsz, w, 0, 6)
+            local dl = G.wrap('regular', about, dsz, w, 0, 6)
             for k, ln in ipairs(dl) do
                 text(x, y + (k - 0.5) * line_height(dsz), ln, {font = 'regular', size = dsz, color = P.ink2, valign = 'mixed'})
             end
@@ -351,13 +362,14 @@ local function info_layout(ctx, f, dw)
         text(x, y + px(10), 'NO SELECTION', {font = 'regular', size = fs(12.5), color = P.mute, sp = px(2)})
         y = y + px(24)
     end
-    return cmds, y + px(22)
+    return cmds, floor(y + 0.5) + px(22)
 end
 
-local function draw_info(ctx, cmds, dx, py, dw, dh, alpha)
+local function draw_info(ctx, cmds, dx, py, dw, dh, alpha, slide)
     local c, P, px, line = ctx.c, ctx.P, ctx.px, ctx.line
     HUD.panel(ctx, dx, py, dw, dh, {shadow = false})
     c:clip_push(dx, py, dw, dh)
+    c:push_t(slide, 0)
     c:push_a(alpha)
     Ov.heading(ctx, dx + px(18), py + px(27), dw - px(36), 'Info')
     for _, cmd in ipairs(cmds) do
@@ -368,14 +380,16 @@ local function draw_info(ctx, cmds, dx, py, dw, dh, alpha)
         end
     end
     c:pop_a()
+    c:pop_t()
     c:clip_pop()
 end
 
 local function chip(ctx, x, cy, key, label)
     local c, P, px, fs = ctx.c, ctx.P, ctx.px, ctx.fs
     local ksz, ksp = fs(10.5), px(1.2)
-    local kw = Font.width('semibold', key, ksz, ksp) + px(14)
-    c:rect(x, cy - px(10), kw, px(20), P.ink, 1)
+    x = floor(x + 0.5)
+    local kw = floor(Font.width('semibold', key, ksz, ksp) + 0.5) + px(14)
+    c:rect(x, U.edge(cy - px(10)), kw, px(20), P.ink, 1)
     c:text(x + kw / 2, cy, key, {font = 'semibold', size = ksz, color = P.paper, sp = ksp, an = 5})
     local lw = c:text(x + kw + px(8), cy, label, {font = 'regular', size = fs(11), color = P.ink2, sp = px(1.4)})
     return kw + px(8) + lw + px(20)
@@ -387,10 +401,22 @@ local function finalize()
     close_at = 0
 end
 
+-- The soft dark edge around an open menu is a blur as large as the window and by far the dearest thing to draw: about
+-- 25 ms at 1440p, four refreshes at 165 Hz, in the middle of the first menu's opening. libass keeps what it has drawn,
+-- so nier shows the edge ahead of time, too faint to be seen, for the first half second after the window got its size.
+local warm_ups, warm_w, warm_h, warm_end = 3, 0, 0, 0       -- the first sizes only, or dragging the window's edge would stutter
+
+function Menu.warm_up(ctx)
+    if warm_ups > 0 and (ctx.W ~= warm_w or ctx.H ~= warm_h) then
+        warm_ups, warm_w, warm_h, warm_end = warm_ups - 1, ctx.W, ctx.H, ctx.now + 0.5
+    end
+    if ctx.now < warm_end then ctx.c:vignette(0, 0, ctx.W, ctx.H, min(ctx.o.vignette, 0.005), '000000') end
+end
+
 function Menu.draw(ctx)
     if #stack == 0 then return end
     local target = (closing and ctx.now >= close_at) and 0 or 1
-    local p = ctx.A.smooth('menu:open', target, target == 1 and 10 or 14, 0)
+    local p = ctx.A.smooth('menu:open', target, target == 1 and 10 or 12.5, 0, target == 0 and 0.1 or nil)
     if closing and target == 1 then ctx.A.keep_alive() end       -- holding for the activation pulse
     if closing and p < 0.015 then
         finalize()
@@ -403,8 +429,13 @@ function Menu.draw(ctx)
     -- veil: with flourish it is drawn out from the middle, together with the line the panel unfolds from
     local fancy = o.flourish
     local vw = fancy and W * U.ease.out_cubic(U.clamp(p / 0.5, 0, 1)) or W
-    c:rect((W - vw) / 2, 0, vw, H, P.veil, o.veil_opacity * p)
-    c:vignette(0, 0, W, H, o.vignette * p, '000000')
+    c:clip_push((W - vw) / 2, 0, vw, H)          -- a clip cuts the finished bitmap, a rectangle of another width is a new one
+    c:rect(0, 0, W, H, P.veil, o.veil_opacity * p)
+    c:clip_pop()
+    -- Blurring the dark edge takes libass longer than the whole rest of the menu, and it has to do so again at most
+    -- openings. So the edge comes last, once the panels stand still, instead of holding up the first frame.
+    local edge = ctx.A.smooth('menu:edge', target == 1 and p > 0.9 and 1 or 0, 12.5, 0, target == 0 and 0.1 or nil)
+    c:vignette(0, 0, W, H, o.vignette * edge, '000000')
     if o.grid then c:grid(0, 0, W, H, px(24), line, P.paper, o.grid_opacity * 0.9 * p) end
     if live then c:hit(0, 0, W, H, 'menu:veil', {on_click = Menu.close}) end
 
@@ -417,7 +448,7 @@ function Menu.draw(ctx)
     local gx = floor((W - groupW) / 2)
     local head_h, foot_h = px(58), px(40)
     local search_t = f.query ~= '' and px(46) or 0
-    local search_h = fancy and ctx.A.smooth('menu:sh:' .. f.uid, search_t, 20, search_t) or search_t
+    local search_h = fancy and ctx.A.smooth('menu:sh:' .. f.uid, search_t, 20, search_t, 1) or search_t
     local avail = H - px(90) - head_h - foot_h - search_t
     local rows = max(2, min(#f.view, floor(avail / rowH)))
     if #f.view == 0 then rows = 2 end
@@ -433,8 +464,10 @@ function Menu.draw(ctx)
     if descW > 0 then
         local want
         info_cmds, want = info_layout(ctx, f, descW)
-        info_h = ctx.A.smooth('menu:infoh', U.clamp(want, px(150), max(px(150), panelH)), 18, px(150))
+        -- a short list must not cut the details off: the column may be taller than the list, down to the window's edge
+        info_h = ctx.A.smooth('menu:infoh:' .. stack[1].uid, U.clamp(want, px(150), max(px(150), H - py - px(24))), 18, nil, 1)
     end
+    local groupH = max(panelH, info_h or 0)
 
     -- hover selects, unless the keyboard (or wheel) moved the selection more recently than the pointer
     local hid = ctx.hover_id
@@ -450,17 +483,18 @@ function Menu.draw(ctx)
     local ch = max(line * 2, floor(panelH * ph))
     local cx0 = gx + floor((groupW - cw) / 2)
     local cy0 = py + floor((panelH - ch) / 2)
+    local gh = ch + (groupH - panelH) * ph          -- the same window for the info column, down to its own lower edge
     local content_a = U.clamp((p - 0.3) / 0.5, 0, 1)
 
     if fancy then
         -- four brackets close in on the menu while it opens and stay around it
         local bk = U.ease.out_cubic(U.clamp((p - 0.1) / 0.6, 0, 1))
         local mg = px(9) + px(26) * (1 - bk)
-        c:brackets(gx - mg, py - mg, groupW + 2 * mg, panelH + 2 * mg, px(22), line * 2, Ov.bright(P), 0.75 * bk)
+        c:brackets(gx - mg, py - mg, groupW + 2 * mg, groupH + 2 * mg, px(22), line * 2, Ov.bright(P), 0.75 * bk)
     end
 
     if o.shadows then
-        c:clip_push(cx0, cy0, cw + px(8), ch + px(8))
+        c:clip_push(cx0, cy0, cw + px(8), gh + px(8))
         c:rect(gx + px(5), py + px(5), panelW, panelH, P.ink, 0.2)
         if descW > 0 then c:rect(gx + panelW + gap + px(5), py + px(5), descW, info_h, P.ink, 0.2) end
         c:clip_pop()
@@ -528,7 +562,7 @@ function Menu.draw(ctx)
     local ly = py + head_h + search_h
     if search_h > 0 then
         local sy = py + head_h
-        c:rect(gx + px(10), sy + px(6), panelW - px(20), search_h - px(12), P.paper2, 1)
+        HUD.recess(ctx, gx + px(10), sy + px(6), panelW - px(20), search_h - px(12))
         c:frame(gx + px(10), sy + px(6), panelW - px(20), search_h - px(12), line, P.ink, 0.35)
         Icons.draw(c, 'search', gx + px(30), sy + search_h / 2, px(18), P.ink, 1)
         local qw = c:text(gx + px(48), sy + search_h / 2, f.query, {font = 'medium', size = fs(15), color = P.ink,
@@ -541,7 +575,7 @@ function Menu.draw(ctx)
             cur_on = since < 0.4 or blink_ph < 0.65
             ctx.wake(((blink_ph < 0.65) and 0.65 or 1.1) - blink_ph + 0.01)
         end
-        if cur_on then c:rect(gx + px(48) + qw + px(3), sy + search_h / 2 - px(9), line * 2, px(18), P.ink, 1) end
+        if cur_on then c:rect(floor(gx + px(48) + qw + px(3)), U.edge(sy + search_h / 2) - px(9), line * 2, px(18), P.ink, 1) end
         c:text(gx + panelW - px(22), sy + search_h / 2, string.format('%d FOUND', #f.view),
             {font = 'regular', size = fs(10.5), color = P.mute, sp = px(1.5), an = 6})
     end
@@ -559,7 +593,7 @@ function Menu.draw(ctx)
         for i = first, last do
             local item = f.view[i]
             if not item.separator then
-                local key = item.id or item.title or i
+                local key = item.row_key or i
                 local rec = f.hints[key]
                 local act = item.active and true or false
                 if not rec then
@@ -591,7 +625,7 @@ function Menu.draw(ctx)
                 if item.title and item.title ~= '' then
                     Ov.heading(ctx, rx + px(8), cy, rw - px(16), item.title, col_sep)
                 else
-                    c:rect(rx + px(14), cy - line / 2, rw - px(28), line, col_sep, 0.35)
+                    c:rect(rx + px(14), U.edge(cy - line / 2), rw - px(28), line, col_sep, 0.35)
                 end
             else
                 -- the hit region is registered before the slide offset, so it sits where the row ends up
@@ -608,7 +642,7 @@ function Menu.draw(ctx)
                     Icons.draw(c, 'chevron', right - px(6) + lean * 0.6, cy, px(18), col_title, dim, 'r')
                     right = right - px(26)
                 end
-                local rec = fancy and f.hints[item.id or item.title or i] or nil
+                local rec = fancy and f.hints[item.row_key or i] or nil
                 if item.hint and item.hint ~= '' then
                     local hp = (rec and rec.prev) and ctx.A.prog(rec.t0, 0.25) or 1
                     local hw
@@ -631,9 +665,10 @@ function Menu.draw(ctx)
                     c:diamond(ax, cy, r, col_title, dim)
                 end
                 if item.icon then Icons.draw(c, item.icon, ax, cy, px(18), col_title, dim) end
-                local tx0 = rx + px(46) + lean
-                c:text(tx0, cy, item.title or '', {font = item.active and 'medium' or 'regular', size = fs(15.5),
-                    color = col_title, op = dim, max_w = right - tx0, valign = 'mixed'})
+                -- the same room for every row, so a long title is not cut at another letter once it is selected
+                local room = right - rx - px(46) - (fancy and px(5) or 0)
+                c:text(rx + px(46) + lean, cy, item.title or '', {font = item.active and 'medium' or 'regular', size = fs(15.5),
+                    color = col_title, op = dim, max_w = room, narrow = 0.95, valign = 'mixed'})
                 if ra < 1 then c:pop_t(); c:pop_a() end
             end
         end
@@ -696,15 +731,14 @@ function Menu.draw(ctx)
     c:clip_pop()
 
     if descW > 0 then
-        c:clip_push(cx0, cy0, cw, ch)
-        c:push_t((1 - e) * px(28) * f.dir, 0)
+        c:clip_push(cx0, cy0, cw, gh)
         local ia = 1                       -- the text fades up again whenever the selection moves to another row
         if fancy then
             if f.info_sel ~= f.sel then f.info_sel, f.info_t0 = f.sel, ctx.now end
             ia = 0.3 + 0.7 * ctx.A.prog(f.info_t0, 0.18)
         end
-        draw_info(ctx, info_cmds, gx + panelW + gap, py, descW, info_h, content_a * (0.25 + 0.75 * e) * ia)
-        c:pop_t()
+        draw_info(ctx, info_cmds, gx + panelW + gap, py, descW, info_h, content_a * (0.25 + 0.75 * e) * ia,
+            (1 - e) * px(28) * f.dir)
         c:clip_pop()
     end
 end

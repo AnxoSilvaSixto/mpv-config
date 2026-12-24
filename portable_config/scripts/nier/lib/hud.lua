@@ -58,6 +58,38 @@ function H.panel(ctx, x, y, w, h, o)
     c:rect(x + w - st + line, y + h - st + line, st, st, P.ink, 1)
 end
 
+-- Recessed surface (timeline track, meter segments). It is a tint over the panel, not a colour of its own: an opaque
+-- light fill would shine through as a row of bars while the panel under it fades.
+function H.recess(ctx, x, y, w, h)
+    local P = ctx.P
+    if ctx.recess_of ~= P then
+        local a, b = U.lum(P.paper), U.lum(P.paper2)
+        ctx.recess_of = P
+        ctx.recess_col = b <= a and '000000' or 'ffffff'
+        ctx.recess_op = b <= a and (a > 0 and 1 - b / a or 0) or (b - a) / (255 - a)
+    end
+    ctx.c:rect(x, y, w, h, ctx.recess_col, ctx.recess_op)
+end
+
+-- How many segments a volume meter has: one per `steps[n]` per cent, the finest that needs no more than `most`. All of
+-- them divide 100, so 100 % ends exactly on a segment and a wheel notch moves by whole or half ones.
+function H.segments(steps, most, other)
+    for _, s in ipairs(steps) do
+        local n = (S.vol_max or 130) / s
+        if n % 1 == 0 and n <= most then return n end
+    end
+    return other
+end
+
+-- One segment of a volume meter filled up to `frac` (0..1), in ink below `red` and in the accent colour above it.
+function H.level(ctx, x, y, w, h, frac, red)
+    local c, P = ctx.c, ctx.P
+    if frac <= 0.02 then return end
+    local top, ink = floor(h * frac + 0.5), floor(h * math.min(frac, red) + 0.5)
+    c:rect(x, y + h - ink, w, ink, P.ink, 1)
+    c:rect(x, y + h - top, w, top - ink, P.accent, 1)
+end
+
 -- Button plate: hard shadow, ink that wipes in from the left while the pointer is over it, a press sink, lock-on
 -- brackets and a tap ripple. Returns a state table for H.tone (what sits on the plate) and H.plate_end.
 -- o = {fill = always inked, enabled, color = ink colour (default P.ink), shadow = false, brackets = false}
@@ -74,7 +106,7 @@ function H.plate(ctx, id, x, y, w, h, o)
     local inkw = w
     if fancy then
         local on = enabled and ctx.hover_id == id
-        inkw = o.fill and w or w * A.smooth('w:' .. id, on and 1 or 0, 15)
+        inkw = o.fill and w or w * A.smooth('w:' .. id, on and 1 or 0, on and 15 or 13, nil, not on and 0.15 or nil)
         st.inkw = inkw
         if enabled then st.sink = A.smooth('p:' .. id, (ctx.press_id == id and ctx.hover_id == id) and 1 or 0, 40) end
     else
@@ -142,6 +174,7 @@ function H.button(ctx, id, x, y, size, icon, o)
     o = o or {}
     local c, px = ctx.c, ctx.px
     local enabled = o.enabled ~= false
+    x, y = floor(x + 0.5), floor(y + 0.5)
     local st = H.plate(ctx, id, x, y, size, size, {fill = o.fill, enabled = enabled})
     local ex = o.extra
     if st.fancy and enabled then
@@ -152,7 +185,7 @@ function H.button(ctx, id, x, y, size, icon, o)
     end
     H.tone(ctx, st, function(col)
         Icons.draw(c, icon, x + size / 2, y + size / 2, size * (o.icon_scale or 0.54), col, enabled and 1 or 0.3, ex)
-        if o.active then c:rect(x + size / 2 - px(4), y + size - px(5), px(8), ctx.line * 2, col, 1) end
+        if o.active then c:rect(floor(x + (size - px(8)) / 2 + 0.5), y + size - px(5), px(8), ctx.line * 2, col, 1) end
     end)
     H.plate_end(ctx, st)
     if enabled then
@@ -223,7 +256,7 @@ function H.top_bar(ctx, L)
         Icons.draw(c, 'diamond', t.x + bh / 2, t.y + bh / 2, bh * 0.26, icol, 1)
     else
         local target = paused and 1 or 0
-        Icons.morph(c, t.x + bh / 2, t.y + bh / 2, bh * 0.42, icol, 1, {p = fancy and ctx.A.smooth('pp:top', target, 18) or target})
+        Icons.draw(c, 'morph', t.x + bh / 2, t.y + bh / 2, bh * 0.42, icol, 1, {p = fancy and ctx.A.smooth('pp:top', target, 18) or target})
     end
 
     -- right cluster: window buttons, clock, counter
@@ -279,8 +312,9 @@ function H.top_bar(ctx, L)
     local ops
     if fancy then
         if title ~= tb.title then tb.title, tb.t0 = title, ctx.now end
-        local typed = ctx.A.age(tb.t0) * 55             -- characters per second
-        if typed < U.utf8_len(title) + 1 then
+        local len = U.utf8_len(title)
+        local typed = ctx.A.age(tb.t0) * max(55, len / 0.6)     -- characters per second; a long name takes no longer than 0.6 s
+        if typed < len + 1 then
             ctx.A.keep_alive()
             ops = function(i) return U.seg(typed, i - 1, i) end
         end
@@ -328,7 +362,8 @@ local function tick_plan(dur, w, px)
     return major, minor
 end
 
-function H.timeline(ctx, L, x, cy, w)
+-- The ruler under the timeline stays empty from gap0 to gap1.
+function H.timeline(ctx, L, x, cy, w, gap0, gap1)
     local c, P, px, fs = ctx.c, ctx.P, ctx.px, ctx.fs
     local dur = S.dur or 0
     local has_dur = dur > 0
@@ -350,7 +385,7 @@ function H.timeline(ctx, L, x, cy, w)
     c:text(x + w, cy, right_txt, {font = 'medium', size = lab_fs, color = P.ink2, sp = lab_sp, an = 6})
     c:hit(x + w - rw, cy - px(14), rw, px(28), 'tl:total', {on_click = function() ctx.toggle_total() end})
 
-    local x0, x1 = x + lw + px(16), x + w - rw - px(16)
+    local x0, x1 = floor(x + lw + px(16) + 0.5), floor(x + w - rw - px(16) + 0.5)       -- whole pixels keep the edges sharp
     local tw = x1 - x0
     if tw < px(40) then return x0, x1 end
     local fancy = ctx.o.flourish
@@ -358,7 +393,7 @@ function H.timeline(ctx, L, x, cy, w)
     local th = px(8) + (fancy and px(3) * tl_hov or 0)         -- the track thickens while the pointer is over it
     local ty = floor(cy - th / 2 - px(2))
     -- track
-    c:rect(x0, ty, tw, th, P.paper2, 1)
+    H.recess(ctx, x0, ty, tw, th)
     -- hatch for cached ranges beyond the playhead
     if has_dur and ctx.o.timeline_cache then
         local fx = x0 + tw * (pos / dur)
@@ -376,8 +411,8 @@ function H.timeline(ctx, L, x, cy, w)
     if has_dur and ctx.o.timeline_chapters then
         for _, ch in ipairs(S.chapters) do
             if ch.time > 0.5 and ch.time < dur - 0.5 then
-                local cx = x0 + tw * (ch.time / dur)
-                c:rect(floor(cx), ty, line * 2, th, P.paper, 1)
+                local cx = floor(x0 + tw * (ch.time / dur))       -- notch and diamond share the playhead's centre
+                c:rect(cx - line, ty, line * 2, th, P.paper, 1)
                 c:diamond(cx, ty - px(8), px(3.5), (ch.time <= pos) and P.ink or P.mute, 1)
             end
         end
@@ -390,7 +425,7 @@ function H.timeline(ctx, L, x, cy, w)
         if step_px >= px(4) then
             local every = max(1, floor(major / minor + 0.5))
             local ty0 = ty + th + px(4)
-            c:ticks(x0, ty0, tw, step_px, px(3), line, P.ink, 0.55, 1, every, px(7))
+            c:ticks(x0, ty0, tw, step_px, px(3), line, P.ink, 0.55, 1, every, px(7), gap0, gap1)
             -- the ticks near the pointer grow towards it, like a magnifier sliding along the ruler: only the part
             -- below the normal tick is added, so the rest of the ruler stays one cached batch
             local pmx = ctx.mx
@@ -401,8 +436,9 @@ function H.timeline(ctx, L, x, cy, w)
                 for i = i0, i1 do
                     local f = 1 - abs(x0 + i * step_px - pmx) / reach
                     local more = px(6) * f * f * tl_hov
-                    if more > 0.5 then
-                        c:rect(x0 + i * step_px, ty0 + ((i % every == 0) and px(7) or px(3)), line, more, P.ink, 0.55)
+                    local tx = floor(x0 + i * step_px + 0.5)
+                    if more > 0.5 and not (gap0 and tx >= gap0 and tx <= gap1) then
+                        c:rect(tx, ty0 + ((i % every == 0) and px(7) or px(3)), line, more, P.ink, 0.55)
                     end
                 end
             end
@@ -419,7 +455,7 @@ function H.timeline(ctx, L, x, cy, w)
     -- playhead
     if has_dur then
         local drag = fancy and ctx.A.smooth('tl:drag', scrub.active and 1 or 0, 30) or 0
-        local hw = px(9) + tl_hov * px(2) + drag * px(4)          -- the handle swells while it is dragged
+        local hw = 2 * (floor(px(9) / 2 + 0.5) + tl_hov * line + drag * 2 * line)     -- the handle swells while it is dragged
         c:rect(floor(fx) - line, ty - px(11), line * 2, th + px(26), P.ink, 1)
         c:rect(floor(fx) - hw / 2, ty - px(20), hw, hw, P.ink, 1)
         c:rect(floor(fx) - hw / 2 + line * 2, ty - px(20) + line * 2, hw - line * 4, hw - line * 4, P.paper, 1)
@@ -528,7 +564,7 @@ CONTROLS.speed = function(ctx, L)
     return {w = w, draw = function(x, cy)
         local id = 'btn:speed'
         local h = L.bs
-        local y = cy - h / 2
+        local y = floor(cy - h / 2 + 0.5)
         local st = H.plate(ctx, id, x, y, w, h)
         local changed = math.abs((S.speed or 1) - 1) > 0.001
         H.tone(ctx, st, function(col)
@@ -548,7 +584,7 @@ end
 
 CONTROLS.volume = function(ctx, L)
     local px, P, c = ctx.px, ctx.P, ctx.c
-    local n, bw, gap = 12, px(7), px(3)
+    local n, bw, gap = H.segments({10, 20, 25, 50}, 15, 12), px(7), px(3)
     local sw = n * bw + (n - 1) * gap
     local w = L.bs + px(6) + sw
     return {w = w, draw = function(x, cy)
@@ -568,19 +604,19 @@ CONTROLS.volume = function(ctx, L)
         for i = 1, n do
             local bx = sx + (i - 1) * (bw + gap)
             local frac = U.clamp(filled - (i - 1), 0, 1)
-            local over100 = (i / n * vmax) > 100.5
+            local red = U.clamp(100 / vmax * n - (i - 1), 0, 1)         -- the part of this bar above 100 % is red
             -- bars near the pointer rise a little: a soft wave follows the pointer along the slider
             local lift = 0
             if fancy and ctx.mx and hov > 0.01 then
                 local d, reach = abs(bx + bw / 2 - ctx.mx), px(52)
                 if d < reach then lift = (1 - d / reach) ^ 2 * px(7) * hov end
             end
-            local by, bhh = cy - bh / 2 - lift / 2, bh + lift
-            c:rect(bx, by, bw, bhh, P.paper2, 1)
+            local by, bhh = floor(cy - bh / 2 + 0.5) - lift / 2, bh + lift
+            H.recess(ctx, bx, by, bw, bhh)
             if fancy then
-                if frac > 0.02 then c:rect(bx, by + bhh * (1 - frac), bw, bhh * frac, over100 and P.accent or P.ink, 1) end
+                H.level(ctx, bx, by, bw, bhh, frac, red)
             elseif frac >= 0.5 then
-                c:rect(bx, by, bw, bhh, over100 and P.accent or P.ink, 1)
+                c:rect(bx, by, bw, bhh, red < 0.5 and P.accent or P.ink, 1)
             end
             c:frame(bx, by, bw, bhh, ctx.line, P.ink, 0.6 + 0.3 * hov)
         end
@@ -613,10 +649,9 @@ local function build_progress(ctx)
     return casc.v
 end
 
--- Lay the control row out. `names` is the parsed `controls` option.
-function H.controls(ctx, L, x, cy, w)
-    local c = ctx.c
-    local items = {}
+-- Lay the control row out: a list of the controls with their places (x, w), and the play button among them.
+local function arrange(ctx, L, x, w)
+    local items, play = {}, nil
     local fixed, spaces = 0, 0
     for _, name in ipairs(ctx.control_names) do
         if name == 'gap' then
@@ -630,44 +665,64 @@ function H.controls(ctx, L, x, cy, w)
             if it then
                 it.w = it.w + (it.w_extra or 0)
                 items[#items + 1] = it
+                if name == 'play' then play = it end
                 fixed = fixed + it.w + ctx.px(4)
             end
         end
     end
+    -- no gap after the last control: the row ends at the right edge as it starts at the left one
+    local tail = items[#items]
+    if tail and tail.draw then fixed = fixed - ctx.px(4) end
     local free = max(0, w - fixed)
     local each = spaces > 0 and (free / spaces) or 0
-    local count = 0
-    for _, it in ipairs(items) do
-        if not it.space and not it.gap then count = count + 1 end
+    -- two flexible spaces put what lies between them in the middle of the panel, not in the middle of what the two
+    -- sides leave over: the play button stays put when a file has no audio or subtitle button
+    local first = each
+    if spaces == 2 then
+        local part, width = 1, {0, 0, 0}
+        for _, it in ipairs(items) do
+            if it.space then part = part + 1 else width[part] = width[part] + it.w + (it.gap and 0 or ctx.px(4)) end
+        end
+        first = U.clamp((w - width[2] + ctx.px(4)) / 2 - width[1], 0, free)
+        each = free - first
     end
-    local build = ctx.o.flourish and build_progress(ctx) or 1
-    local cx, idx = x, 0
+    local row, cx = {}, x
     for _, it in ipairs(items) do
         if it.space then
-            cx = cx + each
+            cx = cx + first
+            first = each
         elseif it.gap then
             cx = cx + it.w
         else
-            idx = idx + 1
-            if cx + it.w <= x + w + 1 then
-                -- each control rises into place a little after the one before it (and leaves in reverse order);
-                -- its hit region exists from the first frame
-                local vi = 1
-                if build < 1 then
-                    local from = (idx - 1) / count * 0.5
-                    vi = U.ease.out_cubic(U.seg(build, from, from + 0.5))
-                end
-                if vi < 1 then
-                    c:push_a(vi)
-                    c:push_t(0, (1 - vi) * ctx.px(8))
-                    it.draw(cx, cy)
-                    c:pop_t()
-                    c:pop_a()
-                else
-                    it.draw(cx, cy)
-                end
-            end
+            it.x, it.fits = floor(cx + 0.5), cx + it.w <= x + w + 1
+            row[#row + 1] = it
             cx = cx + it.w + ctx.px(4)
+        end
+    end
+    return row, play and play.fits and play or nil
+end
+
+function H.controls(ctx, row, cy)
+    local c = ctx.c
+    local build = ctx.o.flourish and build_progress(ctx) or 1
+    for i, it in ipairs(row) do
+        if it.fits then
+            -- each control rises into place a little after the one before it (and leaves in reverse order);
+            -- its hit region exists from the first frame
+            local vi = 1
+            if build < 1 then
+                local from = (i - 1) / #row * 0.5
+                vi = U.ease.out_cubic(U.seg(build, from, from + 0.5))
+            end
+            if vi < 1 then
+                c:push_a(vi)
+                c:push_t(0, (1 - vi) * ctx.px(8))
+                it.draw(it.x, cy)
+                c:pop_t()
+                c:pop_a()
+            else
+                it.draw(it.x, cy)
+            end
         end
     end
 end
@@ -686,8 +741,10 @@ function H.bottom_panel(ctx, L)
     local ix, iw = b.x + L.pad + px(6), b.w - 2 * (L.pad + px(6))
     local row1 = b.y + L.pad + px(14)
     local row2 = b.y + b.h - L.pad - px(20)
-    H.timeline(ctx, L, ix, row1, iw)
-    H.controls(ctx, L, ix, row2, iw)
+    -- the play button is the tallest control: ticks above it would stand on it and touch its corner marks
+    local row, play = arrange(ctx, L, ix, iw)
+    H.timeline(ctx, L, ix, row1, iw, play and play.x - px(8), play and play.x + play.w + px(8))
+    H.controls(ctx, row, row2)
     ctx.bottom_top = b.y
     c:pop_t()
     c:pop_a()

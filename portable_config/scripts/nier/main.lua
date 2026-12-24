@@ -34,7 +34,7 @@ local Toast = require('lib/toast')
 local Thumbs = require('lib/thumbs')
 local Fx = require('lib/fx')
 
-local floor, max, min = math.floor, math.max, math.min
+local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 
 local P = Theme.palette(o.theme, Opts.parse_pairs(o.colors))
 local control_names = Opts.parse_list(o.controls)
@@ -49,6 +49,7 @@ local ui = {
     prev = {},                -- values toasts compare against
     px = -1, py = -1,         -- last pointer position that counted as movement
     live = false,             -- something on screen depends on playback time
+    bars = false,             -- the bottom panel or the top bar is (partly) visible
 }
 
 -- Overlay --------------------------------------------------------------------------------------------------
@@ -65,6 +66,7 @@ local function present(data, w, h)
     overlay.data = data
     overlay:update()
     overlay_on = true
+    return true
 end
 
 local function clear_overlay()
@@ -79,23 +81,70 @@ end
 
 local timer
 local want_at          -- time of the next frame that has been asked for
+local due              -- the time the frame that is being drawn had been asked for
 local last_render = 0
 local render
 
 local cost = 0          -- smoothed wall time one render() takes (building the frame and handing it to mpv)
+local quickest = 0      -- the least it took lately
 local wake_d           -- smallest delay any drawing code asked for during this frame (ctx.wake), then forgotten
 
+local function refresh() return 1 / U.clamp(S.display_fps, 20, 240) end
+
+-- No film is running, so mpv draws only when it is asked to. Otherwise it draws at every refresh.
+local function still() return S.pause or S.idle or S.eof or S.buffering or S.audio_only or S.is_image end
+
 -- Never ask for frames faster than the display (or fps_limit) allows, nor faster than one frame can be produced:
--- on a slow machine the interface then degrades to a lower frame rate instead of flooding the player.
+-- on a slow machine the interface then degrades to a lower frame rate instead of flooding the player. The interval is
+-- a whole number of refreshes: anything in between would leave some frames on screen twice as long as others.
+-- While a film plays, mpv takes the newest frame at every refresh, at a moment that nier does not know. One frame per
+-- refresh is not enough then: if it is due at that very moment, it comes in time for one refresh and too late for the
+-- next, and at 24 Hz a picture stays for 84 ms. So on slow screens nier makes about 120 frames a second while a film
+-- plays, a whole number per refresh, and mpv always finds a fresh one.
 local function frame_interval()
-    local fps = o.fps_limit > 0 and o.fps_limit or S.display_fps
-    return max(1 / U.clamp(fps, 20, 240), cost * 1.5)
+    local r = refresh()
+    if not still() then r = r / max(1, floor(r * 120 + 0.5)) end
+    local least = max(o.fps_limit > 0 and 1 / U.clamp(o.fps_limit, 20, 240) or 0, cost * 1.5)
+    return r * max(1, ceil(least / r - 0.1))
+end
+
+-- While nothing plays, mpv redraws on request only, and a request that reaches it less than one refresh after the last
+-- redraw began waits for one more whole refresh, unless something wakes the video output before that.
+-- Up to 60 Hz a picture that stays twice as long is seen. So while something moves there, a frame is handed over 3 ms
+-- early, and around the right moment nier keeps the video output awake with a question that only it can answer. The
+-- answer that takes longest came while mpv was drawing: that tells when it began, and the next frame is timed from there.
+-- Faster screens have no time for this, and nobody sees 7 ms. There the beat is counted from one hand-over to the next
+-- instead of from one start to the next, with a little on top for timers and threads that are not exact.
+local drawn = 0         -- when mpv began its last redraw
+local moving            -- whether the last frame was part of a motion
+
+local function hold_beat(took, sent)
+    quickest = min(took, quickest + 0.0001)          -- the next frame may take less time than this one
+    local in_motion = A.busy or moving
+    moving = A.busy
+    if not still() then return end
+
+    local now, r = mp.get_time(), refresh()
+    if r < 1 / 61 or frame_interval() > r or not (sent and in_motion) then
+        last_render = now - quickest + max(0.001, r / 20)
+        return
+    end
+    local at = max(now, drawn + r)                   -- from then on mpv draws at once
+    while now < at - 0.0005 do now = mp.get_time() end
+    local longest = 0
+    repeat
+        local asked = now
+        mp.get_property('focused')
+        now = mp.get_time()
+        if now - asked > longest then longest, drawn = now - asked, asked end
+    until longest > 0.0006 and drawn >= at or now > at + 0.003
+    last_render = drawn - took - 0.003
 end
 
 local function arm(at)
     local delay = max(0, at - mp.get_time())
     if not timer then
-        timer = mp.add_timeout(delay, function() want_at = nil; render() end)
+        timer = mp.add_timeout(delay, function() due, want_at = want_at, nil; render() end)
     else
         timer:kill()
         timer.timeout = delay
@@ -103,13 +152,19 @@ local function arm(at)
     end
 end
 
--- Ask for a frame `delay` seconds from now (never closer than one frame interval after the previous one).
-local function request_render(delay)
-    local at = max(mp.get_time() + (delay or 0), last_render + frame_interval())
+local function request_at(at)
     if want_at and want_at <= at then return end
     want_at = at
     arm(at)
 end
+
+-- Ask for a frame `delay` seconds from now (never closer than one frame interval after the previous one).
+local function request_render(delay)
+    request_at(max(mp.get_time() + (delay or 0), last_render + frame_interval()))
+end
+
+-- Ask for the next frame on the same beat, n refreshes after this one or as soon as frame_interval() allows.
+local function next_frame(n) request_at(last_render + max(refresh() * (n or 0), frame_interval())) end
 
 local function poke(seconds)
     local t = mp.get_time() + (seconds or o.hud_timeout)
@@ -142,24 +197,25 @@ end
 local function compute_scale()
     local base = S.fullscreen and o.scale_fullscreen or o.scale
     local fit = U.clamp(min(S.w / 1180, S.h / 640), 0.62, 1)
-    local dpi = 1
-    if o.dpi_aware then
-        local d = mp.get_property_native('display-hidpi-scale')
-        if type(d) == 'number' and d >= 1 and d <= 4 then dpi = d end
-    end
-    return base * fit * dpi
+    return base * fit * (o.dpi_aware and S.dpi or 1)
 end
 
 -- One frame ----------------------------------------------------------------------------------------------------------
 
-local function slide_rate(key, target)
-    return target > A.get(key, 0) and 16 or 9
+-- 0..1 visibility of a bar: quick in, a little softer out
+local function shown(key, target)
+    if target > A.get(key, 0) then return A.smooth(key, target, 16, 0) end
+    return A.smooth(key, target, 8, 0, 0.2)
 end
 
 local function build_frame()
-    local now = mp.get_time()
-    A.begin(now)
+    local started = mp.get_time()
+    -- Timers fire a little late. Frames are counted from the moment they were due: counted from the moment they came,
+    -- the delays would add up and every now and then a refresh would pass without a new picture.
+    local now = (due and started >= due and started - due < frame_interval() / 2) and due or started
+    due = nil
     last_render = now
+    A.begin(now, max(refresh(), frame_interval()))
 
     if S.w < 2 or S.h < 2 then
         clear_overlay()
@@ -200,8 +256,8 @@ local function build_frame()
         hover_id = I.hover and I.hover.id or nil,
         mx = S.mouse_in and S.mx or nil, my = S.my,
         idle = S.idle and o.idle_screen,
-        vis_top = A.smooth('vis_top', t_top, slide_rate('vis_top', t_top), 0),
-        vis_bottom = A.smooth('vis_bottom', t_bottom, slide_rate('vis_bottom', t_bottom), 0),
+        vis_top = shown('vis_top', t_top),
+        vis_bottom = shown('vis_bottom', t_bottom),
         scrub = ui.scrub,
         show_total = ui.show_total,
         toggle_total = function() ui.show_total = not ui.show_total end,
@@ -220,12 +276,16 @@ local function build_frame()
     Ov.timeline_tip(ctx)
     Ov.tooltip(ctx)
     if o.toasts then Toast.draw(ctx) end
+    Menu.warm_up(ctx)
     Menu.draw(ctx)
 
-    present(c:finish(), W, H)
+    local sent = present(c:finish(), W, H)
     I.set_hits(c.hits)
-    cost = cost * 0.8 + (mp.get_time() - now) * 0.2
-    ui.live = ctx.vis_bottom > 0.01 or ctx.prog_vis > 0.01 or ctx.vis_top > 0.01
+    local took = mp.get_time() - started
+    cost = cost * 0.8 + took * 0.2
+    hold_beat(took, sent)
+    ui.bars = ctx.vis_bottom > 0.01 or ctx.vis_top > 0.01
+    ui.live = ui.bars or ctx.prog_vis > 0.01
     ui.hud_on = ctx.vis_bottom > 0.5
 
     -- hover changed because the layout moved under a still pointer: draw once more with the new state
@@ -234,9 +294,10 @@ local function build_frame()
 
     -- what happens next
     if A.busy then
-        request_render(0)
+        next_frame()
     elseif A.ambient_busy then
-        request_render(1 / 30)         -- slow decorative motion (standby scan, blinking lights) needs no more than this
+        -- slow decorative motion (standby scan, blinking lights) needs no more than about 30 frames a second
+        next_frame(max(1, floor(S.display_fps / 30 + 0.5)))
     else
         local d
         if now < ui.act_until then d = ui.act_until - now + 0.02 end
@@ -266,6 +327,15 @@ end
 
 local upper = string.upper
 
+-- Everything on screen that a new playback time can change: the end of the progress bar in whole pixels, and with the
+-- bars up the two time labels and the chapter name. Most video frames change none of it and need no new picture.
+local function time_key()
+    local pos, dur = S.pos, S.dur
+    local x = dur > 0 and floor(S.w * pos / dur) or 0
+    if not ui.bars then return x end
+    return x .. ' ' .. U.time(pos) .. ' ' .. U.time(max(0, dur - pos)) .. ' ' .. (HUD.chapter_at(pos) or '')
+end
+
 -- notifications for changes that happen right after a file loaded (track auto-selection, ...) are noise
 local function ready() return S.path ~= nil and mp.get_time() - ui.file_loaded_at > 1.5 end
 
@@ -282,7 +352,10 @@ local function on_notify(kind)
         end
         if moved or changed then request_render(0) end
     elseif kind == 'time' then
-        if ui.live then request_render(0.1) end
+        if ui.live then
+            local key = time_key()
+            if key ~= ui.time_key then ui.time_key = key; request_render(ui.bars and 0 or 0.1) end
+        end
     elseif kind == 'pause' then
         if ui.last_pause ~= nil and ui.last_pause ~= S.pause and S.path and not S.idle
             and now - ui.file_loaded_at > 0.6 then
@@ -341,7 +414,7 @@ local function on_notify(kind)
         if Menu.is_open() then Menu.refresh() end
         request_render(0)
     elseif kind == 'cache' then
-        if ui.live then request_render(0.25) end
+        if ui.bars then request_render(0.25) end
     else
         if (kind == 'chapters' or kind == 'playlist' or kind == 'path') and Menu.is_open() then
             Menu.refresh()

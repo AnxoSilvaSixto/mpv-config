@@ -53,27 +53,65 @@ end
 function G:flush()
     local b = self.batch
     if b then
-        push(self, b.head .. concat(b.parts, ' ') .. '{\\p0}')
+        for i = 1, #b do push(self, b.head .. concat(b[i].parts, ' ') .. '{\\p0}') end
         self.batch = nil
     end
 end
 
--- Append a drawing command string to the current batch (starting a new batch when the style changes).
-function G:path(col, op, d, extra)
+-- Append a drawing command string with the box x0,y0,x1,y1 to the current batch (starting a new batch when the style
+-- changes). libass fills a bitmap for the whole box of a drawing and mpv copies all of them again for every changed
+-- frame, so the four thin sides of a frame in one drawing cost as much as a filled panel. Shapes far apart therefore
+-- become drawings of their own. Boxes that overlap stay together, because translucent colour would add up where shapes
+-- cross, and so do boxes with a common side, because a seam would show there while they move by fractions of a pixel.
+-- The translation of push_t() is not part of the numbers but goes into \pos: while a bar slides its drawings stay the
+-- same, libass finds their bitmaps in its cache, and all parts move by the same fraction of a pixel.
+local WASTE = 30000        -- this many empty pixels cost about as much as one more drawing
+
+function G:path(col, op, d, extra, x0, y0, x1, y1)
     op = (op or 1) * self.mul
     if op <= 0.004 then return end
-    local key = col .. '|' .. op .. '|' .. self.clip .. (extra or '')
+    local key = col .. '|' .. op .. '|' .. self.tx .. '|' .. self.ty .. '|' .. self.clip .. (extra or '')
     local b = self.batch
     if not b or b.key ~= key then
         self:flush()
         b = {
             key = key,
-            parts = {},
-            head = fmt('{\\an7\\pos(0,0)\\bord0\\shad0\\3a&HFF&\\4a&HFF&\\1c&H%s&\\1a&H%s&%s%s\\p1}', bgr(col), alpha(op), self.clip, extra or ''),
+            head = fmt('{\\an7\\pos(%s,%s)\\bord0\\shad0\\3a&HFF&\\4a&HFF&\\1c&H%s&\\1a&H%s&%s%s\\p1}', n(self.tx), n(self.ty),
+                bgr(col), alpha(op), self.clip, extra or ''),
         }
         self.batch = b
     end
-    b.parts[#b.parts + 1] = d
+    local home, near, waste = nil, nil, WASTE
+    local area = (x1 - x0) * (y1 - y0)
+    for i = #b, 1, -1 do
+        local g = b[i]
+        local ux0, uy0 = x0 < g.x0 and x0 or g.x0, y0 < g.y0 and y0 or g.y0
+        local ux1, uy1 = x1 > g.x1 and x1 or g.x1, y1 > g.y1 and y1 or g.y1
+        local ox, oy = (x1 < g.x1 and x1 or g.x1) - (x0 > g.x0 and x0 or g.x0), (y1 < g.y1 and y1 or g.y1) - (y0 > g.y0 and y0 or g.y0)
+        if ox > 0 and oy > 0 or ox > -1 and oy > -1 and (ox > 8 or oy > 8) then
+            if home then                                             -- the shape joins two drawings into one
+                for k = 1, #home.parts do g.parts[#g.parts + 1] = home.parts[k] end
+                if home.x0 < ux0 then ux0 = home.x0 end
+                if home.y0 < uy0 then uy0 = home.y0 end
+                if home.x1 > ux1 then ux1 = home.x1 end
+                if home.y1 > uy1 then uy1 = home.y1 end
+                table.remove(b, home.i)
+            end
+            g.x0, g.y0, g.x1, g.y1, g.i = ux0, uy0, ux1, uy1, i
+            home = g
+        elseif not home then
+            local w = (ux1 - ux0) * (uy1 - uy0) - (g.x1 - g.x0) * (g.y1 - g.y0) - area
+            if w < waste then near, waste = g, w end
+        end
+    end
+    if not home and near then
+        home = near
+        if x0 < home.x0 then home.x0 = x0 end
+        if y0 < home.y0 then home.y0 = y0 end
+        if x1 > home.x1 then home.x1 = x1 end
+        if y1 > home.y1 then home.y1 = y1 end
+    end
+    if home then home.parts[#home.parts + 1] = d else b[#b + 1] = {parts = {d}, x0 = x0, y0 = y0, x1 = x1, y1 = y1} end
 end
 
 -- Scopes -------------------------------------------------------------------------------------------
@@ -138,18 +176,22 @@ end
 
 function G:rect(x, y, w, h, col, op, extra)
     if w <= 0 or h <= 0 then return end
-    x, y = x + self.tx, y + self.ty
     local x2, y2 = x + w, y + h
-    self:path(col, op, fmt('m %s %s l %s %s %s %s %s %s', n(x), n(y), n(x2), n(y), n(x2), n(y2), n(x), n(y2)), extra)
+    self:path(col, op, fmt('m %s %s l %s %s %s %s %s %s', n(x), n(y), n(x2), n(y), n(x2), n(y2), n(x), n(y2)), extra, x, y, x2, y2)
 end
 
 function G:poly(points, col, op, extra)
     local d = {}
-    local tx, ty = self.tx, self.ty
+    local x0, y0, x1, y1 = math.huge, math.huge, -math.huge, -math.huge
     for i = 1, #points, 2 do
-        d[#d + 1] = (i == 1 and 'm ' or (i == 3 and 'l ' or '')) .. n(points[i] + tx) .. ' ' .. n(points[i + 1] + ty)
+        local x, y = points[i], points[i + 1]
+        d[#d + 1] = (i == 1 and 'm ' or (i == 3 and 'l ' or '')) .. n(x) .. ' ' .. n(y)
+        if x < x0 then x0 = x end
+        if x > x1 then x1 = x end
+        if y < y0 then y0 = y end
+        if y > y1 then y1 = y end
     end
-    self:path(col, op, concat(d, ' '), extra)
+    self:path(col, op, concat(d, ' '), extra, x0, y0, x1, y1)
 end
 
 function G:frame(x, y, w, h, t, col, op)
@@ -161,13 +203,15 @@ function G:frame(x, y, w, h, t, col, op)
     self:rect(x + w - t, y + t, t, h - 2 * t, col, op)
 end
 
--- Straight line of thickness t between two points (butt caps).
+-- Straight line of thickness t between two points (butt caps). Its corners go clockwise like those of rect() and
+-- diamond(): shapes of one colour are merged into one drawing, and where two of them overlap in opposite directions the
+-- non-zero fill rule leaves a hole.
 function G:line(x1, y1, x2, y2, t, col, op)
     local dx, dy = x2 - x1, y2 - y1
     local len = (dx * dx + dy * dy) ^ 0.5
     if len < 0.01 then return end
     local nx, ny = -dy / len * t / 2, dx / len * t / 2
-    self:poly({x1 + nx, y1 + ny, x2 + nx, y2 + ny, x2 - nx, y2 - ny, x1 - nx, y1 - ny}, col, op)
+    self:poly({x1 - nx, y1 - ny, x2 - nx, y2 - ny, x2 + nx, y2 + ny, x1 + nx, y1 + ny}, col, op)
 end
 
 function G:hline(x, y, w, t, col, op) self:rect(x, y, w, t, col, op) end
@@ -182,12 +226,11 @@ end
 function G:diamond_ring(cx, cy, r, t, col, op)
     if r <= 0.5 or t <= 0 then return end
     local ri = r - t * 1.4142
-    cx, cy = cx + self.tx, cy + self.ty
     local d = fmt('m %s %s l %s %s %s %s %s %s', n(cx), n(cy - r), n(cx + r), n(cy), n(cx), n(cy + r), n(cx - r), n(cy))
     if ri > 0.3 then
         d = d .. fmt(' m %s %s l %s %s %s %s %s %s', n(cx), n(cy - ri), n(cx - ri), n(cy), n(cx), n(cy + ri), n(cx + ri), n(cy))
     end
-    self:path(col, op, d)
+    self:path(col, op, d, nil, cx - r, cy - r, cx + r, cy + r)
 end
 
 -- Dashed horizontal / vertical line
@@ -200,14 +243,17 @@ function G:dashes(x, y, len, t, dash, gap, col, op, vertical)
     end
 end
 
--- Evenly spaced tick marks along a horizontal line. dir = 1 ticks grow downward, -1 upward.
-function G:ticks(x, y, w, step, len, t, col, op, dir, long_every, long_len)
+-- Evenly spaced tick marks along a horizontal line, none from gap0 to gap1. dir = 1 ticks grow downward, -1 upward.
+function G:ticks(x, y, w, step, len, t, col, op, dir, long_every, long_len, gap0, gap1)
     local i = 0
     local pos = 0
     while pos <= w + 0.01 do
         local l = len
         if long_every and long_every > 0 and i % long_every == 0 then l = long_len or len * 2 end
-        if dir < 0 then self:rect(x + pos, y - l, t, l, col, op) else self:rect(x + pos, y, t, l, col, op) end
+        local tx = math.floor(x + pos + 0.5)         -- between two pixels a hairline would come out wider and paler
+        if not (gap0 and tx >= gap0 and tx <= gap1) then
+            if dir < 0 then self:rect(tx, y - l, t, l, col, op) else self:rect(tx, y, t, l, col, op) end
+        end
         i = i + 1
         pos = i * step
     end
@@ -227,7 +273,6 @@ local grid_cache, grid_count = {}, 0
 function G:grid(x, y, w, h, step, t, col, op, ox, oy)
     if w <= 0 or h <= 0 then return end
     ox, oy = ox or 0, oy or 0
-    x, y = x + self.tx, y + self.ty
     local key = fmt('%s|%s|%s|%s|%s|%s|%s|%s', n(x), n(y), n(w), n(h), n(step), n(t), n(ox), n(oy))
     local d = grid_cache[key]
     if not d then
@@ -247,14 +292,13 @@ function G:grid(x, y, w, h, step, t, col, op, ox, oy)
         grid_cache[key] = d
         grid_count = grid_count + 1
     end
-    self:path(col, op, d)
+    self:path(col, op, d, nil, x, y, x + w, y + h)
 end
 
 -- Fine horizontal scanlines (CRT / paper-grain texture). Cached per geometry like the grid.
 local scan_cache, scan_count = {}, 0
 function G:scan(x, y, w, h, step, t, col, op)
     if w <= 0 or h <= 0 then return end
-    x, y = x + self.tx, y + self.ty
     local key = fmt('%s|%s|%s|%s|%s|%s', n(x), n(y), n(w), n(h), n(step), n(t))
     local d = scan_cache[key]
     if not d then
@@ -269,7 +313,7 @@ function G:scan(x, y, w, h, step, t, col, op)
         scan_cache[key] = d
         scan_count = scan_count + 1
     end
-    self:path(col, op, d)
+    self:path(col, op, d, nil, x, y, x + w, y + h)
 end
 
 -- 45 degree hatch clipped to a rectangle (strip thickness measured horizontally).
@@ -292,13 +336,13 @@ function G:vignette(x, y, w, h, strength, col)
     if strength <= 0.004 then return end
     local short = w < h and w or h
     local inset, blur = short * 0.11, short * 0.085
-    local x0, y0 = x + self.tx, y + self.ty
+    local x0, y0 = x, y
     local x1, y1 = x0 + w, y0 + h
     local bleed = blur * 2.5
     local d = fmt('m %s %s l %s %s %s %s %s %s m %s %s l %s %s %s %s %s %s',
         n(x0 - bleed), n(y0 - bleed), n(x1 + bleed), n(y0 - bleed), n(x1 + bleed), n(y1 + bleed), n(x0 - bleed), n(y1 + bleed),
         n(x0 + inset), n(y0 + inset), n(x0 + inset), n(y1 - inset), n(x1 - inset), n(y1 - inset), n(x1 - inset), n(y0 + inset))
-    self:path(col or '000000', strength, d, fmt('\\blur%s', n(blur)))
+    self:path(col or '000000', strength, d, fmt('\\blur%s', n(blur)), x0, y0, x1, y1)
     self:flush()
 end
 
@@ -335,6 +379,7 @@ end
 
 -- o: font key (light|regular|medium|semibold), size (px), color, op, an (ASS alignment, default 4 = left/middle),
 --    sp (letter spacing px), valign ('cap'|'x'|'mixed'|false), max_w (ellipsise), blur,
+--    narrow (0..1: a text that is only this much too long for max_w gets narrower letters instead of an ellipsis),
 --    ops (function(i) -> 0..1: opacity of the i-th character)
 -- Returns the drawn width (px).
 function G:text(x, y, str, o)
@@ -343,8 +388,13 @@ function G:text(x, y, str, o)
     local fs = o.size
     local sp = o.sp or 0
     local an = o.an or 4
-    if o.max_w then str = Font.fit(font, str, fs, o.max_w, sp) end
-    local w = Font.width(font, str, fs, sp)
+    local scale = 1
+    if o.max_w then
+        local full = o.narrow and Font.width(font, str, fs, sp) or 0
+        if full > o.max_w and full * o.narrow <= o.max_w then scale = o.max_w / full
+        else str = Font.fit(font, str, fs, o.max_w, sp) end
+    end
+    local w = Font.width(font, str, fs, sp) * scale
     local op = (o.op or 1) * self.mul
     if op <= 0.004 then return w end
     x, y = x + self.tx, y + self.ty
@@ -359,7 +409,8 @@ function G:text(x, y, str, o)
     self:flush()
     push(self, fmt('{\\an%d\\pos(%s,%s)\\fn%s\\fs%s\\b0\\i0\\q2\\bord0\\shad0\\3a&HFF&\\4a&HFF&\\1c&H%s&\\1a&H%s&\\fsp%s%s%s}%s',
         an, n(x), n(yy), Font.family(font), n(fs), bgr(o.color), alpha(op), n(sp), self.clip,
-        o.blur and fmt('\\blur%s', n(o.blur)) or '', o.ops and ops_text(str, o.ops, op) or U.ass_escape(str)))
+        (scale < 1 and fmt('\\fscx%s', n(scale * 100)) or '') .. (o.blur and fmt('\\blur%s', n(o.blur)) or ''),
+        o.ops and ops_text(str, o.ops, op) or U.ass_escape(str)))
     return w
 end
 

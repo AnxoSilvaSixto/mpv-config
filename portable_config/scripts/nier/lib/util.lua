@@ -9,11 +9,21 @@ function U.clamp(v, lo, hi)
 end
 
 function U.round(v) return floor(v + 0.5) end
+
+-- Move an edge that lies exactly between two pixels, as the centre of an odd length does, onto the pixel above, or a
+-- thin line there would be two pixels wide and pale. Other fractions belong to something in motion and stay.
+function U.edge(v) return v % 1 == 0.5 and v - 0.5 or v end
+
 function U.lerp(a, b, t) return a + (b - a) * t end
 function U.is_nan(v) return v ~= v end
 function U.num(v, fallback)
     if type(v) ~= 'number' or v ~= v then return fallback end
     return v
+end
+
+-- Mean of the three channels of a hex colour, 0..255.
+function U.lum(hex)
+    return (tonumber(hex:sub(1, 2), 16) + tonumber(hex:sub(3, 4), 16) + tonumber(hex:sub(5, 6), 16)) / 3
 end
 
 -- Linear mix of two 'rrggbb' colours, t = 0 -> a, t = 1 -> b.

@@ -14,7 +14,7 @@ local counter = 0
 
 -- key: one toast per key, showing again updates it in place.
 -- o: {text = right-hand value, num = the same value as a number (it then counts up and down instead of jumping),
---     bar = 0..1 (segmented meter), bar_hot = 0..1 (where the meter turns red), icon, dur}
+--     bar = 0..1 (segmented meter), bar_hot = 0..1 (where the meter turns red), icon, icon_extra (see icons.lua), dur}
 function Toast.show(key, title, o)
     o = o or {}
     local now = mp.get_time()
@@ -26,17 +26,20 @@ function Toast.show(key, title, o)
     elseif s.text ~= nil and o.text ~= nil and s.text ~= o.text and o.num == nil then
         s.prev_text, s.text_t0 = s.text, now          -- the old value rolls out, the new one rolls in
     end
-    s.title, s.text, s.num, s.bar, s.bar_hot, s.icon = title, o.text, o.num, o.bar, o.bar_hot, o.icon
+    s.title, s.text, s.num, s.bar, s.bar_hot, s.icon, s.icon_extra = title, o.text, o.num, o.bar, o.bar_hot, o.icon, o.icon_extra
     s.until_ = now + (o.dur or 1.7)
 end
 
 function Toast.volume(S)
     local vol_max = S.vol_max or 130
+    -- the same loudspeaker as in the control row: fewer waves at low volume, crossed out when muted
+    local level = (S.mute or S.vol <= 0) and 0 or (S.vol < 34 and 1 or (S.vol < 67 and 2 or 3))
+    local extra = {level = level, muted = level == 0}
     if S.mute then
-        Toast.show('volume', 'Volume', {text = 'MUTED', bar = 0, icon = 'volume', dur = 1.4})
+        Toast.show('volume', 'Volume', {text = 'MUTED', bar = 0, icon = 'volume', icon_extra = extra, dur = 1.4})
     else
         Toast.show('volume', 'Volume', {text = string.format('%d', floor(S.vol + 0.5)), num = S.vol, bar = S.vol / vol_max,
-            bar_hot = 100 / vol_max, icon = 'volume', dur = 1.4})
+            bar_hot = 100 / vol_max, icon = 'volume', icon_extra = extra, dur = 1.4})
     end
 end
 
@@ -62,7 +65,7 @@ function Toast.draw(ctx)
     for _, e in ipairs(list) do
         local key, s = e.key, e.s
         local alive = ctx.now < s.until_
-        local a = A.smooth('toast:a:' .. key, alive and 1 or 0, alive and 16 or 12, 0)
+        local a = A.smooth('toast:a:' .. key, alive and 1 or 0, alive and 16 or 10, 0, not alive and 0.2 or nil)
         if not alive and a < 0.02 then
             slots[key] = nil
         else
@@ -72,10 +75,14 @@ function Toast.draw(ctx)
             local title = upper(s.title or '')
             local tw = Font.width('semibold', title, tsz, tsp)
             local vw = s.text and Font.width('medium', s.text, vsz, px(0.6)) or 0
-            local w = max(px(300), px(46) + px(18) + tw + px(30) + vw + px(20))
-            w = min(w, ctx.W - px(32))
+            -- as wide as the meter needs for segments of whole pixels, more for a long text
+            local pads, n, gap = px(46) + px(18) + px(20), HUD.segments({5, 10, 20, 25, 50}, 30, 24), px(2.5)
+            local least = pads + U.round((px(300) - pads + gap) / n) * n - gap
+            local w = min(max(least, floor(px(46) + px(18) + tw + px(30) + vw + px(20) + 0.5)), ctx.W - px(32))
             local x = floor((ctx.W - w) / 2)
-            local ty = A.smooth('toast:y:' .. key, y, 16, y)
+            -- a new toast starts in its own row, not where one of the same kind was left the last time
+            if not s.placed then s.placed = true; A.set('toast:y:' .. key, y) end
+            local ty = A.smooth('toast:y:' .. key, y, 16, y, 1)
             local slide = (1 - a) * -px(18)
             local top = ty + slide
             if a > 0.01 then
@@ -83,11 +90,12 @@ function Toast.draw(ctx)
                 -- first appearance: the panel unfolds to the right out of the icon block, whose icon pops in
                 local unf = fancy and U.ease.out_cubic(A.prog(s.born, 0.3)) or 1
                 local we = unf < 1 and max(px(46), w * unf) or w
-                local pop = fancy and U.ease.out_back(A.prog(s.born, 0.34, 0.06)) or 1
+                local popped = fancy and A.prog(s.born, 0.34, 0.06) or 1
+                local pop = popped < 1 and U.ease.out_back(popped) or 1
                 c:push_a(a)
                 HUD.panel(ctx, x, top, we, h, {grid = false})
                 c:rect(x, top, px(46), h, P.ink, 1)
-                Icons.draw(c, s.icon or 'info', x + px(23), top + h / 2, px(22) * pop, P.paper, 1)
+                Icons.draw(c, s.icon or 'info', x + px(23), top + h / 2, px(22) * pop, P.paper, 1, s.icon_extra, popped < 1)
                 if unf < 1 then c:clip_push(x, top, we, h) end
                 local lx = x + px(46) + px(18)
                 local row_y = s.bar and (top + px(20)) or (top + h / 2)
@@ -112,29 +120,25 @@ function Toast.draw(ctx)
                     end
                 end
                 if s.bar then
-                    local bx, bw_total = lx, w - (px(46) + px(18)) - px(20)
-                    local n = 24
-                    local gap = px(2.5)
-                    local bw = (bw_total - gap * (n - 1)) / n
+                    local bx, bw = lx, max(1, floor((w - pads + gap) / n) - gap)
                     local by, bh = top + h - px(24), px(11)
                     local level = fancy and A.smooth('toast:b:' .. key, s.bar, 18, s.bar) or s.bar    -- the meter slides
                     for i = 0, n - 1 do
                         local frac = U.clamp(level * n - i, 0, 1)
-                        local hot = s.bar_hot and ((i + 1) / n) > s.bar_hot + 0.001
+                        local red = s.bar_hot and U.clamp(s.bar_hot * n - i, 0, 1) or 1      -- red begins inside this segment
                         local seg_x = bx + i * (bw + gap)
-                        c:rect(seg_x, by, bw, bh, P.paper2, 1)
+                        HUD.recess(ctx, seg_x, by, bw, bh)
                         if fancy then
-                            if frac > 0.02 then c:rect(seg_x, by + bh * (1 - frac), bw, bh * frac, hot and P.accent or P.ink, 1) end
+                            HUD.level(ctx, seg_x, by, bw, bh, frac, red)
                         elseif frac >= 0.5 then
-                            c:rect(seg_x, by, bw, bh, hot and P.accent or P.ink, 1)
+                            c:rect(seg_x, by, bw, bh, red < 0.5 and P.accent or P.ink, 1)
                         end
                         c:frame(seg_x, by, bw, bh, line, P.ink, 0.35)
                     end
                     if fancy and level > 0.004 and level < 0.999 then
-                        -- a small cap rides on the leading segment
-                        local i = floor(level * n)
-                        local hot = s.bar_hot and ((i + 1) / n) > s.bar_hot + 0.001
-                        c:rect(bx + i * (bw + gap), by - px(5), bw, px(3), hot and P.accent or P.ink, 1)
+                        -- a small cap rides on the last segment with ink in it
+                        local i = max(0, math.ceil(level * n - 0.02) - 1)
+                        c:rect(bx + i * (bw + gap), by - px(5), bw, px(3), s.bar_hot and level > s.bar_hot + 0.001 and P.accent or P.ink, 1)
                     end
                 end
                 if unf < 1 then c:clip_pop() end

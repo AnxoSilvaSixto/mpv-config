@@ -14,7 +14,7 @@ local S = {
     loop_file = false, loop_pl = false, ab_a = nil, ab_b = nil, shuffle = false,
     video = nil, audio = nil, sub = nil, sub2 = nil,
     has_video = false, audio_only = false, is_image = false,
-    display_fps = 60,
+    display_fps = 60, dpi = 1,
     seekable = false,
     n_video = 0, n_audio = 0, n_sub = 0,
     command_list = {},
@@ -83,6 +83,10 @@ function S.init(on_notify)
     end)
     prop('display-fps', 'native', function(v)
         S.display_fps = (type(v) == 'number' and v == v and v >= 20 and v <= 1000) and v or 60
+    end)
+    prop('display-hidpi-scale', 'native', function(v)
+        S.dpi = (type(v) == 'number' and v >= 1 and v <= 4) and v or 1
+        notify('size')
     end)
     prop('mouse-pos', 'native', function(v)
         if type(v) == 'table' then

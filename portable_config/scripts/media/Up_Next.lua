@@ -160,15 +160,16 @@ local function draw_ui(seconds, show_name, show_ep, is_hovering)
     paint(ass)
 end
 
+local function hide()
+    if state.is_visible then paint(""); state.is_visible = false end
+    state.next_filename = nil
+    if state.mouse_bound then mp.remove_key_binding("click_next"); state.mouse_bound = false end
+end
+
 local function click_action()
     if state.is_visible and check_mouse_hover() then
         mp.command("playlist-next")
-        paint("") 
-        state.is_visible = false
-        if state.mouse_bound then
-            mp.remove_key_binding("click_next")
-            state.mouse_bound = false
-        end
+        hide()
     end
 end
 
@@ -176,16 +177,13 @@ local function on_tick()
     if not opts.enabled then return end
 
     local time_pos = mp.get_property_number("time-pos")
-    if not time_pos or time_pos < 5 then return end
+    if not time_pos or time_pos < 5 then hide() return end    -- also after a jump back or when the file loops
 
     local time_remaining = mp.get_property_number("time-remaining")
     local pos = mp.get_property_number("playlist-pos")
     local count = mp.get_property_number("playlist-count")
 
-    if not time_remaining or not pos or not count then 
-        if state.is_visible then paint(""); state.is_visible = false end
-        return 
-    end
+    if not time_remaining or not pos or not count then hide() return end
 
     if time_remaining <= opts.trigger_time and (pos + 1) < count then
         if not state.next_filename then
@@ -208,26 +206,15 @@ local function on_tick()
             state.mouse_bound = false
         end
     else
-        if state.is_visible then 
-            paint(""); state.is_visible = false; state.next_filename = nil
-        end
-        if state.mouse_bound then mp.remove_key_binding("click_next"); state.mouse_bound = false end
+        hide()
     end
 end
 
 mp.register_script_message("toggle-state", function(val)
     opts.enabled = (val == "true")
-    if not opts.enabled then
-        paint("")
-        state.is_visible = false
-        if state.mouse_bound then mp.remove_key_binding("click_next"); state.mouse_bound = false end
-    end
+    if not opts.enabled then hide() end
 end)
 
 mp.add_periodic_timer(0.1, on_tick)
 
-mp.register_event("file-loaded", function()
-    state.is_visible = false
-    state.next_filename = nil
-    paint("")
-end)
+mp.register_event("file-loaded", hide)

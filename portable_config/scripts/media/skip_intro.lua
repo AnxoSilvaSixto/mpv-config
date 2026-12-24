@@ -91,11 +91,11 @@ end
 local function draw_button(label, remaining, is_hovering)
     local cx, cy = 1650, 740
     local ass = "{\\an5}{\\pos(" .. cx .. "," .. cy .. ")}"
-    ass = ass .. "{\\fnSource Sans Pro}{\\fs36}{\\b1}"
+    ass = ass .. "{\\rDefault}{\\fnNierUI SemiBold}{\\fs36}{\\b1}"
     ass = ass .. "{\\bord4}{\\shad2}{\\blur4}{\\3c&H000000&}{\\4c&H000000&}"
     
     if is_hovering then
-        ass = ass .. "{\\1c&HFFFF00&}"
+        ass = ass .. "{\\1c&H4b94c9&}"
         ass = ass .. "▶ SKIP " .. string.upper(label) .. " [" .. opts.skip_key .. "] (" .. remaining .. ")"
     else
         local specific_color = label_colors[label] or "48628a"
@@ -110,7 +110,7 @@ end
 local function draw_feedback(label, color_hex)
     local cx, cy = 1650, 740
     local ass = "{\\an5}{\\pos(" .. cx .. "," .. cy .. ")}"
-    ass = ass .. "{\\fnSource Sans Pro}{\\fs40}{\\b1}"
+    ass = ass .. "{\\rDefault}{\\fnNierUI SemiBold}{\\fs40}{\\b1}"
     ass = ass .. "{\\bord4}{\\shad2}{\\blur4}{\\3c&H000000&}"
     ass = ass .. "{\\1c&H" .. color_hex .. "&}▶ "
     ass = ass .. "{\\1c&HFFFFFF&}SKIPPED "

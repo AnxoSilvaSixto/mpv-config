@@ -1,10 +1,11 @@
 -- nier/lib/anim.lua - keyed animated values ("moist" easing). All values are advanced once per rendered frame.
 local A = {}
 
-local exp, abs = math.exp, math.abs
+local exp, abs, max = math.exp, math.abs, math.max
 
 local store = {}
 local now, dt = 0, 1 / 60
+local lead = 0          -- half a display refresh, see A.begin
 local frame_no = 0
 
 A.busy = false      -- true when any value moved this frame, i.e. another frame is needed
@@ -16,14 +17,17 @@ function A.configure(speed) A.speed = speed end
 -- Seconds since t0 on the animation clock; infinite when animations are off.
 function A.age(t0)
     if A.speed <= 0 then return math.huge end
-    return (now - t0) * A.speed
+    return (now - t0 + lead) * A.speed
 end
 
--- Call once at the start of every frame with a monotonic time in seconds.
-function A.begin(t)
+-- Call once at the start of every frame with a monotonic time in seconds and the length of one display refresh. The
+-- first frame after a rest moves on by one refresh, and one-shot animations are taken at the middle of the refresh the
+-- frame stays on screen: the picture that answers a key press then already moves. At 24 Hz the next one is 42 ms away.
+function A.begin(t, refresh)
+    refresh = refresh or 1 / 60
     local d = t - now
-    if d <= 0 or d > 0.1 then d = 1 / 60 end
-    now, dt = t, d
+    if d <= 0 or d > max(0.1, 2.5 * refresh) then d = refresh end
+    now, dt, lead = t, d, refresh / 2
     A.busy = false
     A.ambient_busy = false
     frame_no = frame_no + 1
@@ -38,7 +42,9 @@ function A.dt() return dt end
 function A.now() return now end
 
 -- Exponential approach to `target`. rate ~ 8 (slow) .. 30 (snappy). `init` is the start value of a new key.
-function A.smooth(key, target, rate, init)
+-- `past` (about 0.2) aims that far beyond the target and stops on it. Without it the last few percent of a fade take as
+-- long as all the rest: a dozen refreshes at 24 Hz in which only a ghost of the shape hangs in the picture.
+function A.smooth(key, target, rate, init, past)
     local s = store[key]
     if not s then
         s = {v = init or target, vel = 0, t = now}
@@ -51,7 +57,9 @@ function A.smooth(key, target, rate, init)
         s.v = target
         return target
     end
-    s.v = s.v + diff * (1 - exp(-(rate or 14) * A.speed * dt))
+    local aim = past and (diff > 0 and target + past or target - past) or target
+    s.v = s.v + (aim - s.v) * (1 - exp(-(rate or 14) * A.speed * dt))
+    if past and (s.v - target) * diff >= 0 then s.v = target end
     A.busy = true
     return s.v
 end

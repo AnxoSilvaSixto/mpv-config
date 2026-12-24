@@ -15,23 +15,39 @@ local I = {
 
 local app = {request_render = function() end}
 local sections = {}
+local batch                -- section commands collected by together()
 
 local function define(name, content)
     mp.commandv('define-section', name, content, 'force')
+end
+
+local function send(...)
+    if batch then batch[#batch + 1] = table.concat({...}, ' ') else mp.commandv(...) end
 end
 
 local function enable(name, flags)
     local s = sections[name]
     if s and s.enabled and s.flags == flags then return end
     sections[name] = {enabled = true, flags = flags}
-    mp.commandv('enable-section', name, flags)
+    send('enable-section', name, flags)
 end
 
 local function disable(name)
     local s = sections[name]
     if not s or not s.enabled then return end
     s.enabled = false
-    mp.commandv('disable-section', name)
+    send('disable-section', name)
+end
+
+-- Run fn and hand every section change it makes to mpv as one command. Each call on its own waits for a turn of the
+-- player's main loop, and opening a menu makes seven of them right before its first frame.
+local function together(fn)
+    batch = {}
+    local ok, err = pcall(fn)
+    local all = table.concat(batch, ';')
+    batch = nil
+    if all ~= '' then mp.command(all) end
+    if not ok then error(err, 0) end
 end
 
 -- Hit testing ------------------------------------------------------------------------------------
@@ -209,17 +225,19 @@ end
 -- Capture the keyboard (menus). `handlers`: on_key(action, e), on_text(str), on_wheel(dir), on_back().
 function I.set_modal(handlers)
     I.modal = handlers
-    if handlers then
-        -- an exclusive section silences every section enabled before it, so our mouse sections are switched
-        -- off here and come back (above it) from update_gate()
-        disable('nier-lmb'); disable('nier-wheel'); disable('nier-rmb'); disable('nier-menukey')
-        enable('nier-modal', 'allow-hide-cursor+exclusive')
-        if app.right_click ~= 'none' then enable('nier-rmb', DRAG_OK) end
-        if app.menu_key and app.menu_key ~= '' then enable('nier-menukey', DRAG_OK) end
-    else
-        disable('nier-modal')
-    end
-    I.update_gate()
+    together(function()
+        if handlers then
+            -- an exclusive section silences every section enabled before it, so our mouse sections are switched
+            -- off here and come back (above it) from update_gate()
+            disable('nier-lmb'); disable('nier-wheel'); disable('nier-rmb'); disable('nier-menukey')
+            enable('nier-modal', 'allow-hide-cursor+exclusive')
+            if app.right_click ~= 'none' then enable('nier-rmb', DRAG_OK) end
+            if app.menu_key and app.menu_key ~= '' then enable('nier-menukey', DRAG_OK) end
+        else
+            disable('nier-modal')
+        end
+        I.update_gate()
+    end)
 end
 
 -- Drop every section (used on shutdown / when the UI is disabled at runtime).

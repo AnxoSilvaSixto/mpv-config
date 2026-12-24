@@ -70,7 +70,8 @@ appear as menu items.
 
 ## Motion
 
-Everything that moves is time-based, so it looks the same at 60 and 165 Hz, and is drawn by the same single overlay.
+Everything that moves is time-based, so it takes the same time at 24, 60 and 165 Hz, and is drawn by the same single
+overlay.
 
 - Buttons: ink wipes in from the left under the pointer with lock-on corner brackets, the tooltip unfolds, and each icon
   does a small movement of its own (arrows hop, the fullscreen corners breathe, the close X turns a quarter turn, the
@@ -142,8 +143,10 @@ script-opts/nier.conf options
   `enable-section` are marked "deprecated, except for mpv-internal uses" in mpv's manual; they work on 0.37 and
   0.42, but a future mpv could remove them.)
 - The overlay is one `osd-overlay` of `ass-events`, resolution = window pixels, and is only re-sent when its text
-  changes. Frames are paced to the display refresh rate (or `fps_limit`) and automatically slowed if a frame ever
-  takes longer than that to produce.
+  changes. Frames are counted in whole refreshes of the display from the moment they were due, so a late timer never
+  adds up to a skipped refresh. `fps_limit` and slow machines lower the pace to every second, third, ... refresh.
+  While nothing plays, mpv redraws on request only and lets a request that comes less than one refresh after the last
+  one wait for another; the pace is then counted from one hand-over to the next.
 - Motion asks for frames only while something moves; once an animation has settled the overlay is left alone. Frames
   drawn per second were counted against the first version: HUD standing still, pointer on a button or on the timeline,
   an idle menu and the standby screen after its sequence are the same as before. The additions are the PAUSED tag's

@@ -274,7 +274,15 @@ defs['audio-device'] = function()
     end}
 end
 
-local function key_text(k) return (k:gsub('_', ' ')) end
+-- A key in readable form. mpv writes Shift+s as a capital "S"; the hints are drawn in capitals, where that would look
+-- the same as a plain "s", so the Shift is spelled out ("Ctrl+S" -> "Ctrl+Shift+S").
+local function key_text(k)
+    if not k:lower():find('shift+', 1, true) then
+        k = k:gsub('[%w_]+', function(t) if #t == 1 and t:find('%u') then return 'Shift+' .. t end end)
+    end
+    k = k:gsub('Shift%+(Ctrl%+)', '%1Shift+'):gsub('Shift%+(Alt%+)', '%1Shift+')      -- mpv names Shift first
+    return (k:gsub('(%w)_(%w)', '%1 %2'))        -- "KP_ADD" -> "KP ADD", but the key "_" stays
+end
 
 defs.keybinds = function()
     return {id = 'keybinds', title = 'Key bindings', empty = 'No bindings', build = function()
@@ -287,13 +295,17 @@ defs.keybinds = function()
                 local c = cmd
                 -- the `#!` / `#@` markers of input.conf menu lines are not part of the title
                 local label = b.comment and b.comment:gsub('^[%s!@#]+', '') or ''
-                if label == '' then label = cmd end
+                if label == '' then label = cmd:gsub('%s+', ' ') end
                 items[#items + 1] = {title = label, hint = key_text(key), key_label = 'Key', search = cmd,
                     details = {{'Command', cmd}, {'Section', b.section or 'default'}},
                     action = function() mp.command(c) end}
             end
         end
-        table.sort(items, function(a, b) return a.title:lower() < b.title:lower() end)
+        table.sort(items, function(a, b)
+            local x, y = a.title:lower(), b.title:lower()
+            if x ~= y then return x < y end
+            return a.hint < b.hint
+        end)
         return items
     end}
 end
@@ -334,6 +346,17 @@ end
 
 -- input.conf `#!` menu --------------------------------------------------------------------------------------------------------------
 
+-- One line about each built-in menu, for the info card beside the list
+local ABOUT = {
+    subtitles = 'The subtitle tracks of this file.',
+    audio = 'The audio tracks of this file.',
+    chapters = 'The chapters of this file.',
+    browse = 'Look through your folders and open a video.',
+    ['audio-device'] = 'Where the sound goes.',
+    keybinds = 'Every shortcut, with search. ENTER runs the selected one.',
+    interface = 'Theme and effects. Changes last until mpv closes.',
+}
+
 -- Native menu targets: a `script-message-to nier menu <id>` entry in input.conf's `#!` lines opens the matching
 -- submenu instead of showing a raw command in the item details.
 local PREFIXES = {'no%-osd', 'osd%-auto', 'osd%-bar', 'osd%-msg', 'osd%-msg%-bar', 'async', 'sync', 'raw',
@@ -350,7 +373,7 @@ local function native_for(cmd)
         end
     end
     local menu = c:match('^script%-message%-to%s+nier%s+menu%s+([%w%-]+)%s*$')
-    return menu and {submenu = menu} or nil
+    return menu and {submenu = menu, description = ABOUT[menu]} or nil
 end
 
 local function read_input_conf()
@@ -408,7 +431,7 @@ local function parse_menu(text)
                     item = {title = leaf, hint = klabel, key_label = 'Key', details = {}}
                     local nat = native_for(cmd)
                     if nat then
-                        item.submenu, item.action = nat.submenu, nat.action
+                        item.submenu, item.action, item.description = nat.submenu, nat.action, nat.description
                     else
                         item.command = cmd
                         item.details[#item.details + 1] = {'Command', cmd}
@@ -427,10 +450,12 @@ local function node_def(node)
     for _, e in ipairs(node.entries) do
         if e.node then
             local sub = node_def(e.node)
-            local n = 0
-            for _, it in ipairs(sub.items) do if not it.separator then n = n + 1 end end
+            local names = {}
+            for _, it in ipairs(sub.items) do
+                if not it.separator then names[#names + 1] = (it.title:gsub('%s*%b()', '')) end      -- without remarks in brackets
+            end
             items[#items + 1] = {title = e.node.title, submenu = sub, key_label = 'Items', hint = nil,
-                details = {{'Entries', tostring(n)}}}
+                details = {{'Entries', tostring(#names)}}, description = table.concat(names, ', ') .. '.'}
         else
             items[#items + 1] = e.item
         end
@@ -461,11 +486,12 @@ end
 
 local function extras()
     local items = {{separator = true, title = 'Player'}}
-    if S.pl_count > 1 then items[#items + 1] = {title = 'Playlist', icon = 'playlist', submenu = 'playlist', hint = tostring(S.pl_count)} end
-    items[#items + 1] = {title = 'Playback speed', submenu = 'speed', hint = string.format('%.2f\195\151', S.speed or 1)}
-    items[#items + 1] = {title = 'Audio output', submenu = 'audio-device'}
-    items[#items + 1] = {title = 'Key bindings', submenu = 'keybinds'}
-    items[#items + 1] = {title = 'Interface', submenu = 'interface'}
+    -- no icon here: none of the other rows of this menu has one
+    if S.pl_count > 1 then items[#items + 1] = {title = 'Playlist', submenu = 'playlist', hint = tostring(S.pl_count), key_label = 'Files'} end
+    items[#items + 1] = {title = 'Playback speed', submenu = 'speed', hint = string.format('%.2f\195\151', S.speed or 1), key_label = 'Now'}
+    items[#items + 1] = {title = 'Audio output', submenu = 'audio-device', description = ABOUT['audio-device']}
+    items[#items + 1] = {title = 'Key bindings', submenu = 'keybinds', description = ABOUT.keybinds}
+    items[#items + 1] = {title = 'Interface', submenu = 'interface', description = ABOUT.interface}
     return items
 end
 
