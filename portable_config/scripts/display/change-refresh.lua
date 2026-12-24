@@ -132,6 +132,10 @@ local var = {
     new_width = 0,
     new_height = 0,
 
+    --last mode this script applied: a "24 Hz" mode can report 23.97, so flooring display-fps cannot recognise it
+    applied_rate = nil,
+    quitting = false,
+
     beenReverted = true,
     rateList = {},
     rates = {}
@@ -253,9 +257,11 @@ function changeRefresh(width, height, rate, display)
     --already at the target mode, not just the pause below. Previously only the pause was skipped,
     --so back-to-back same-framerate episodes still spawned powershell.exe and called
     --ChangeDisplaySettingsEx for a change that does nothing.
+    local display_fps = mp.get_property_number('display-fps', 0)
     if  tostring(var.current_height) == height and
         tostring(var.current_width) == width and
-        tostring(math.floor(mp.get_property_number('display-fps', 0))) == rate
+        (tostring(math.floor(display_fps)) == rate or
+         (var.applied_rate == rate and math.abs(display_fps - tonumber(rate)) < 1))
     then
         msg.verbose('display already at target mode (' .. width .. 'x' .. height .. ' ' .. rate .. 'Hz), skipping')
         var.current_width, var.current_height = 0, 0
@@ -288,8 +294,11 @@ function changeRefresh(width, height, rate, display)
             "-DeviceName", var.dname,
             "-BitDepth", options.bdepth
         },
-        capture_stdout = true,
-        capture_stderr = true
+        --mpv aborts attached helpers about 2 s into shutdown, which could leave the desktop at the video rate:
+        --on quit let the helper outlive mpv (a detached process cannot have its output captured)
+        detach = var.quitting,
+        capture_stdout = not var.quitting,
+        capture_stderr = not var.quitting
     })
 
     if (process.status ~= 0) then
@@ -304,6 +313,7 @@ function changeRefresh(width, height, rate, display)
         return
     end
 
+    var.applied_rate = rate
     osdMessage("changing display " .. var.dnumber .. " to " .. width .. "x" .. height .. " " .. rate .. "Hz")
 
     --clears the memory for the display resolution
@@ -613,4 +623,7 @@ mp.register_script_message("change-refresh", scriptMessage)
 mp.register_event('file-loaded', autoChange)
 
 --reverts refresh on mpv shutdown
-mp.register_event("shutdown", revertRefresh)
+mp.register_event("shutdown", function()
+    var.quitting = true
+    revertRefresh()
+end)

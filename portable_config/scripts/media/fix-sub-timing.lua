@@ -41,5 +41,10 @@ function sub_set_time()
     mp.set_property_native("sub-speed", new_speed)
 end
 
+-- A mark from the previous file must not pair with one in this file.
+mp.register_event("file-loaded", function()
+    sub_time_1, vid_time_1, sub_time_2, vid_time_2 = nil, nil, nil, nil
+end)
+
 -- input.conf owns the key; nil avoids a double-binding.
 mp.add_key_binding(nil, "sub-set-time", sub_set_time)

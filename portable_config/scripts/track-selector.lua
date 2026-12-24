@@ -612,7 +612,7 @@ local function select_smart_tracks()
     local selected_audio_lang = ""
     if selected_aid then
         for _, t in ipairs(tracks) do
-            if t.id == selected_aid then
+            if t.type == "audio" and t.id == selected_aid then
                 selected_audio_lang = (t.lang or ""):lower()
                 break
             end

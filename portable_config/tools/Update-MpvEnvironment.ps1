@@ -197,27 +197,35 @@ function Update-GitFolder {
         Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
         $repoRoot = Get-ChildItem $extractDir | Select-Object -First 1   # GitHub zips into one top-level "<repo>-<sha>" folder
 
+        # Check every source and transform before writing, so an upstream layout change leaves the installed files alone.
+        $texts = @{}
         foreach ($p in $Paths) {
             $src = Join-Path $repoRoot.FullName $p.Source
-            $dst = Join-Path $ConfigDir $p.Dest
             if (-not (Test-Path $src)) {
                 throw "source path not found in $Repo`: $($p.Source)"
             }
+            if (-not $p.Transforms) { continue }
+            # Text transforms (Find/Replace; Required fails loud on no match).
+            $text = (Get-Content $src -Raw -ErrorAction Stop) -replace "`r`n", "`n"
+            foreach ($t in $p.Transforms) {
+                if ($t.Required -and ([regex]::Matches($text, $t.Find).Count -eq 0)) {
+                    throw "transform pattern not found in $($p.Source): $($t.Find) - nothing was changed"
+                }
+                $text = $text -replace $t.Find, $t.Replace
+            }
+            $texts[$p.Source] = $text
+        }
+
+        foreach ($p in $Paths) {
+            $src = Join-Path $repoRoot.FullName $p.Source
+            $dst = Join-Path $ConfigDir $p.Dest
             if ($p.IsDir) {
                 Remove-Item $dst -Recurse -Force -ErrorAction SilentlyContinue
                 Copy-Item $src $dst -Recurse -Force -ErrorAction Stop
             } elseif ($p.Transforms) {
-                # Text transforms (Find/Replace; Required fails loud on no match).
-                # hdr-toys: bottosson -> jedypod per upstream v2504 notes.
                 New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
-                $text = Get-Content $src -Raw -ErrorAction Stop
-                foreach ($t in $p.Transforms) {
-                    if ($t.Required -and ([regex]::Matches($text, $t.Find).Count -eq 0)) {
-                        throw "transform pattern not found in $($p.Source): $($t.Find) - refusing to write $dst"
-                    }
-                    $text = $text -replace $t.Find, $t.Replace
-                }
-                if ($p.Header) { $text = $p.Header + $text }
+                $text = $texts[$p.Source]
+                if ($p.Header) { $text = ($p.Header -replace "`r`n", "`n") + $text }
                 $text | Set-Content -Path $dst -NoNewline -ErrorAction Stop
             } else {
                 New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
@@ -255,7 +263,8 @@ Update-GitFolder -Repo $HdrToysRepo -StateKey 'hdrtoys' -Paths @(
     @{ Source = 'shaders\hdr-toys'; Dest = 'shaders\hdr-toys'; IsDir = $true }
             @{ Source = 'hdr-toys.conf'; Dest = 'hdr-toys.conf'; IsDir = $false;
                Transforms = @(
-                   @{ Find = [regex]::Escape('gamut-mapping/bottosson.glsl'); Replace = 'gamut-mapping/jedypod.glsl' }
+                   # Keep jedypod whichever mapper upstream ships; an unknown one stops the update instead of changing the HDR look.
+                   @{ Find = 'gamut-mapping/(bottosson|flores)\.glsl'; Replace = 'gamut-mapping/jedypod.glsl'; Required = $true }
                );
                Header = "# AUTO-MANAGED by Update-MpvEnvironment.ps1 - do not edit.`r`n" }
 )
@@ -275,9 +284,21 @@ Update-GitFolder -Repo $AnimeBuildRepo -StateKey 'animebuild' -RepoBranch $Anime
            @{ Find = '00FF00'; Replace = 'abc2c9'; Required = $true }
            @{ Find = '0099FF'; Replace = '48628a'; Required = $true }
            @{ Find = 'FF8000'; Replace = '6a8faf'; Required = $true }
+           # Clear of nier's bottom panel, which covered the button and took its clicks, and of the Up Next text (y 780-920).
+           @{ Find = 'cx, cy = 1650, 980'; Replace = 'cx, cy = 1650, 740'; Required = $true }
+           @{ Find = 'target_y > 950 and target_y < 1010'; Replace = 'target_y > 710 and target_y < 770'; Required = $true }
+           # Release ENTER and the mouse button when the next file loads.
+           @{ Find = '(    state\.current_chapter_idx = -1\n)(    paint_canvas\(""\)\nend\n\nlocal function on_tick)'
+              Replace = '$1    if state.key_bound then mp.remove_key_binding("skip-intro-action"); state.key_bound = false end' + "`n" +
+                        '    if state.mouse_bound then mp.remove_key_binding("mouse-skip-action"); state.mouse_bound = false end' + "`n" + '$2'
+              Required = $true }
        );
        Header = "-- !!! AUTO-MANAGED by Update-MpvEnvironment.ps1 !!!`r`n-- Synced from upstream Chinna95P/mpv-anime-build (scripts/skip_intro.lua) with local NieR palette; manual edits will be LOST.`r`n" }
     @{ Source = 'scripts\track-selector.lua'; Dest = 'scripts\track-selector.lua'; IsDir = $false;
+       Transforms = @(
+           # Track ids repeat across types: without this the video track answers for the selected audio track.
+           @{ Find = 'if t\.id == selected_aid then'; Replace = 'if t.type == "audio" and t.id == selected_aid then'; Required = $true }
+       );
        Header = "-- Source: Chinna95P/mpv-anime-build (scripts/track-selector.lua)`r`n" }
     @{ Source = 'shaders\SSimSuperRes.glsl'; Dest = 'shaders\SSimSuperRes.glsl'; IsDir = $false }
     @{ Source = 'shaders\SSimDownscaler.glsl'; Dest = 'shaders\SSimDownscaler.glsl'; IsDir = $false }

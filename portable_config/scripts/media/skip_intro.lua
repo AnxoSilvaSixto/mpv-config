@@ -89,7 +89,7 @@ end
 
 -- (Kept your exact button styling)
 local function draw_button(label, remaining, is_hovering)
-    local cx, cy = 1650, 980
+    local cx, cy = 1650, 740
     local ass = "{\\an5}{\\pos(" .. cx .. "," .. cy .. ")}"
     ass = ass .. "{\\fnSource Sans Pro}{\\fs36}{\\b1}"
     ass = ass .. "{\\bord4}{\\shad2}{\\blur4}{\\3c&H000000&}{\\4c&H000000&}"
@@ -108,7 +108,7 @@ local function draw_button(label, remaining, is_hovering)
 end
 
 local function draw_feedback(label, color_hex)
-    local cx, cy = 1650, 980
+    local cx, cy = 1650, 740
     local ass = "{\\an5}{\\pos(" .. cx .. "," .. cy .. ")}"
     ass = ass .. "{\\fnSource Sans Pro}{\\fs40}{\\b1}"
     ass = ass .. "{\\bord4}{\\shad2}{\\blur4}{\\3c&H000000&}"
@@ -149,7 +149,7 @@ local function check_mouse_hover()
     local scale_y = 1080 / osd_h
     local target_x = mx * scale_x
     local target_y = my * scale_y
-    if target_x > 1400 and target_x < 1860 and target_y > 950 and target_y < 1010 then
+    if target_x > 1400 and target_x < 1860 and target_y > 710 and target_y < 770 then
         return true
     end
     return false
@@ -160,6 +160,8 @@ local function update_chapter_cache()
     state.cached_chapters = mp.get_property_native("chapter-list")
     state.is_skipping = false
     state.current_chapter_idx = -1
+    if state.key_bound then mp.remove_key_binding("skip-intro-action"); state.key_bound = false end
+    if state.mouse_bound then mp.remove_key_binding("mouse-skip-action"); state.mouse_bound = false end
     paint_canvas("")
 end
 

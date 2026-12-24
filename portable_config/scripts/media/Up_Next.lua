@@ -24,7 +24,7 @@ local opts = {
     sub_color    = rgb_to_bgr("c8c2aa"), -- mid beige
     hover_color  = rgb_to_bgr("c9944b"), -- warm gold hover
     bg_color     = rgb_to_bgr("3a3528"), -- dark brown panel
-    bg_opacity   = "D9",                 -- 85% panel opacity
+    bg_opacity   = "26",                 -- text outline, as ASS alpha (00 = opaque, FF = invisible): 26 is 85% opaque
 }
 
 local state = {

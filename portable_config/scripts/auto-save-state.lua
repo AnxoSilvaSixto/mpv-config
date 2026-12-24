@@ -22,8 +22,12 @@ end
 local loaded_file_path
 local idle = false
 local eof_reached
+-- True only between file-loaded and unload. With autocreate-playlist, mpv first loads the opened file as a folder
+-- placeholder and unloads it again before playback; saving in that pass replaced the stored position with 0.
+local ready = false
 
 local function save()
+    if not ready then return end
     if in_ending_window() then return end
     if not idle and (not eof_reached or eof_reached and not options.delete_finished) then
         mp.command("write-watch-later-config")
@@ -48,6 +52,7 @@ mp.register_event("file-loaded", function()
     local interval = tonumber(options.auto_save_interval) or 1
     if interval <= 0 then interval = 1 end
     timer.timeout = interval
+    ready = true
     timer_state(true)
     save()
 end)
@@ -85,6 +90,7 @@ mp.add_hook("on_unload", 50, function()
     if not options.delete_unloaded then
         save()
     end
+    ready = false
 end)
 
 mp.register_event("end-file", function(event)

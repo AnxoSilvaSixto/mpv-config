@@ -100,7 +100,12 @@ $dm.dmBitsPerPel = $BitDepth
 $dm.dmFields = $DM_PELSWIDTH -bor $DM_PELSHEIGHT -bor $DM_DISPLAYFREQUENCY -bor $DM_BITSPERPEL
 
 try {
-    $result = [DisplayHelper]::ChangeDisplaySettingsEx($DeviceName, [ref]$dm, [IntPtr]::Zero, $CDS_UPDATEREGISTRY, [IntPtr]::Zero)
+    # Now and then the driver refuses a mode (-1) that it accepts a few seconds later, so try again after 0.5, 1 and 1.5 s.
+    for ($try = 1; $try -le 4; $try++) {
+        $result = [DisplayHelper]::ChangeDisplaySettingsEx($DeviceName, [ref]$dm, [IntPtr]::Zero, $CDS_UPDATEREGISTRY, [IntPtr]::Zero)
+        if ($result -ne -1 -or $try -eq 4) { break }
+        Start-Sleep -Milliseconds (500 * $try)
+    }
 } catch {
     Write-Error "ChangeDisplaySettingsEx threw an exception: $($_.Exception.Message)"
     exit 1

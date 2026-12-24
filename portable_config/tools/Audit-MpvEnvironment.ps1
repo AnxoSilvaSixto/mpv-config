@@ -336,6 +336,8 @@ if ($hasJedypodTransform -and $hasNoHardcodedMpv -and $hdrUsesPortable -and ($no
 } else {
     Fail 'hdr-toys updater has a missing, hard-coded, or invalid shader path transform'
 }
+if ($hdrToysConf -match '(?m)^glsl-shader=\S*gamut-mapping/(?!jedypod\.glsl)') { Fail 'hdr-toys.conf uses a gamut mapper other than jedypod' }
+else { Pass 'hdr-toys.conf uses the jedypod gamut mapper' }
 $hasLuaNormalizer = $refreshScript.Contains("gsub('\\', '/')")
 $hasLuaAssignment = $refreshScript -match 'helper_script\s*=\s*default_helper_script\(\)'
 if (($refreshScript -match "mp\.get_property\('config-dir'\)") -and $hasLuaNormalizer -and $hasLuaAssignment -and ($refreshScript -notmatch 'helper_script\s*=\s*["'']C:/mpv/')) {
