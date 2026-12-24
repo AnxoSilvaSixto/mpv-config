@@ -288,29 +288,39 @@ Update-GitFolder -Repo $ThumbfastRepo -StateKey 'thumbfast' -Paths @(
     @{ Source = 'thumbfast.lua'; Dest = 'scripts\thumbfast.lua'; IsDir = $false }
 )
 
-# AnimeBuild: mpvSockets + skip_intro (NieR palette) + track-selector + SSim.
+# AnimeBuild: mpvSockets + skip_intro (as a card in nier's look) + track-selector + SSim.
 Update-GitFolder -Repo $AnimeBuildRepo -StateKey 'animebuild' -RepoBranch $AnimeBuildBranch -Paths @(
     @{ Source = 'scripts\mpvSockets.lua'; Dest = 'scripts\utilities\mpvSockets.lua'; IsDir = $false;
        Header = "-- Source: Chinna95P/mpv-anime-build (scripts/mpvSockets.lua)`r`n" }
     @{ Source = 'scripts\skip_intro.lua'; Dest = 'scripts\media\skip_intro.lua'; IsDir = $false;
        Transforms = @(
-           # nier turns mpv's message style into a filled box, which blurs this text: go back to the plain style, in nier's font.
-           @{ Find = '\{\\\\fnSource Sans Pro\}'; Replace = '{\\rDefault}{\\fnNierUI SemiBold}'; Required = $true }
-           @{ Find = 'FFFF00'; Replace = '4b94c9'; Required = $true }
-           @{ Find = 'FF00FF'; Replace = '3f5a9c'; Required = $true }
-           @{ Find = '00FF00'; Replace = 'abc2c9'; Required = $true }
-           @{ Find = '0099FF'; Replace = '48628a'; Required = $true }
-           @{ Find = 'FF8000'; Replace = '6a8faf'; Required = $true }
-           # Clear of nier's bottom panel, which covered the button and took its clicks, and of the Up Next text (y 780-920).
-           @{ Find = 'cx, cy = 1650, 980'; Replace = 'cx, cy = 1650, 740'; Required = $true }
-           @{ Find = 'target_y > 950 and target_y < 1010'; Replace = 'target_y > 710 and target_y < 770'; Required = $true }
+           # The prompt is a card in nier's look (plate.lua) instead of a coloured button. It stands clear of nier's bottom panel,
+           # which covered the button and took its clicks, and of the Up Next card.
+           @{ Find = 'local mp = require\("mp"\)\n'; Replace = "local mp = require(`"mp`")`nlocal plate = require './plate'`n"; Required = $true }
+           @{ Find = '(?s)-- \[COLOR PALETTE\]\n.*?(?=local state = \{)'; Replace = ''; Required = $true }
+           @{ Find = '(?s)-- \(Kept your exact button styling\)\n.*?(?=local function skip_action\(\))'
+              Replace = @'
+-- A card in nier's look (plate.lua), above the one of Up_Next.lua.
+local function draw_button(label, remaining, is_hovering)
+    paint_canvas((plate.card{y1 = 744, icon = "skip", label = "Skip " .. label, key = opts.skip_key, value = remaining, hover = is_hovering}))
+end
+
+local function draw_feedback(label)
+    paint_canvas((plate.card{y1 = 744, icon = "skip", label = "Skipped " .. label}))
+end
+
+
+'@ -replace "`r`n", "`n"
+              Required = $true }
+           @{ Find = '    local color = label_colors[^\n]*\n    draw_feedback\(state\.active_label or "Chapter", color\)'; Replace = '    draw_feedback(state.active_label or "Chapter")'; Required = $true }
+           @{ Find = 'target_x > 1400 and target_x < 1860 and target_y > 950 and target_y < 1010'; Replace = 'target_x > plate.x0 and target_x < plate.x1 and target_y > 696 and target_y < 744'; Required = $true }
            # Release ENTER and the mouse button when the next file loads.
            @{ Find = '(    state\.current_chapter_idx = -1\n)(    paint_canvas\(""\)\nend\n\nlocal function on_tick)'
               Replace = '$1    if state.key_bound then mp.remove_key_binding("skip-intro-action"); state.key_bound = false end' + "`n" +
                         '    if state.mouse_bound then mp.remove_key_binding("mouse-skip-action"); state.mouse_bound = false end' + "`n" + '$2'
               Required = $true }
        );
-       Header = "-- !!! AUTO-MANAGED by Update-MpvEnvironment.ps1 !!!`r`n-- Synced from upstream Chinna95P/mpv-anime-build (scripts/skip_intro.lua) with local NieR palette; manual edits will be LOST.`r`n" }
+       Header = "-- !!! AUTO-MANAGED by Update-MpvEnvironment.ps1 !!!`r`n-- Synced from upstream Chinna95P/mpv-anime-build (scripts/skip_intro.lua) with a card in nier's look; manual edits will be LOST.`r`n" }
     @{ Source = 'scripts\track-selector.lua'; Dest = 'scripts\track-selector.lua'; IsDir = $false;
        Transforms = @(
            # Track ids repeat across types: without this the video track answers for the selected audio track.

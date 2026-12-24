@@ -1,5 +1,5 @@
 -- !!! AUTO-MANAGED by Update-MpvEnvironment.ps1 !!!
--- Synced from upstream Chinna95P/mpv-anime-build (scripts/skip_intro.lua) with local NieR palette; manual edits will be LOST.
+-- Synced from upstream Chinna95P/mpv-anime-build (scripts/skip_intro.lua) with a card in nier's look; manual edits will be LOST.
 -- [[ 
 --    FILENAME: skip_intro.lua
 --    VERSION:  v2.2 (Performance Fix - Cached Chapters)
@@ -8,6 +8,7 @@
 -- ]]
 
 local mp = require("mp")
+local plate = require './plate'
 local opts = {
     enabled = true,
     skip_key = "ENTER",
@@ -50,14 +51,6 @@ local categories = {
     }
 }
 
--- [COLOR PALETTE]
-local label_colors = {
-    Intro = "3f5a9c", -- Magenta
-    OP    = "abc2c9", -- Green
-    PV    = "48628a", -- Orange
-    ED    = "6a8faf"  -- Blue
-}
-
 local state = {
     key_bound = false,
     mouse_bound = false,
@@ -87,43 +80,20 @@ local function paint_canvas(ass_text)
     mp.set_osd_ass(1920, 1080, ass_text)
 end
 
--- (Kept your exact button styling)
+-- A card in nier's look (plate.lua), above the one of Up_Next.lua.
 local function draw_button(label, remaining, is_hovering)
-    local cx, cy = 1650, 740
-    local ass = "{\\an5}{\\pos(" .. cx .. "," .. cy .. ")}"
-    ass = ass .. "{\\rDefault}{\\fnNierUI SemiBold}{\\fs36}{\\b1}"
-    ass = ass .. "{\\bord4}{\\shad2}{\\blur4}{\\3c&H000000&}{\\4c&H000000&}"
-    
-    if is_hovering then
-        ass = ass .. "{\\1c&H4b94c9&}"
-        ass = ass .. "▶ SKIP " .. string.upper(label) .. " [" .. opts.skip_key .. "] (" .. remaining .. ")"
-    else
-        local specific_color = label_colors[label] or "48628a"
-        ass = ass .. "{\\1c&H" .. specific_color .. "&}▶ "
-        ass = ass .. "{\\1c&HFFFFFF&}SKIP "
-        ass = ass .. "{\\1c&H" .. specific_color .. "&}" .. string.upper(label) .. " "
-        ass = ass .. "{\\1c&HFFFFFF&}[" .. opts.skip_key .. "] (" .. remaining .. ")"
-    end
-    paint_canvas(ass)
+    paint_canvas((plate.card{y1 = 744, icon = "skip", label = "Skip " .. label, key = opts.skip_key, value = remaining, hover = is_hovering}))
 end
 
-local function draw_feedback(label, color_hex)
-    local cx, cy = 1650, 740
-    local ass = "{\\an5}{\\pos(" .. cx .. "," .. cy .. ")}"
-    ass = ass .. "{\\rDefault}{\\fnNierUI SemiBold}{\\fs40}{\\b1}"
-    ass = ass .. "{\\bord4}{\\shad2}{\\blur4}{\\3c&H000000&}"
-    ass = ass .. "{\\1c&H" .. color_hex .. "&}▶ "
-    ass = ass .. "{\\1c&HFFFFFF&}SKIPPED "
-    ass = ass .. "{\\1c&H" .. color_hex .. "&}" .. string.upper(label)
-    paint_canvas(ass)
+local function draw_feedback(label)
+    paint_canvas((plate.card{y1 = 744, icon = "skip", label = "Skipped " .. label}))
 end
 
 local function skip_action()
     state.is_skipping = true
     mp.command("no-osd add chapter 1")
     
-    local color = label_colors[state.active_label] or "48628a"
-    draw_feedback(state.active_label or "Chapter", color)
+    draw_feedback(state.active_label or "Chapter")
     
     if state.key_bound then
         mp.remove_key_binding("skip-intro-action")
@@ -149,7 +119,7 @@ local function check_mouse_hover()
     local scale_y = 1080 / osd_h
     local target_x = mx * scale_x
     local target_y = my * scale_y
-    if target_x > 1400 and target_x < 1860 and target_y > 710 and target_y < 770 then
+    if target_x > plate.x0 and target_x < plate.x1 and target_y > 696 and target_y < 744 then
         return true
     end
     return false
