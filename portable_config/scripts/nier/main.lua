@@ -361,7 +361,7 @@ local function on_notify(kind)
             and now - ui.file_loaded_at > 0.6 then
             Ov.flash(S.pause and 'pause' or 'play', now)
             Fx.mark('pause', now, {paused = S.pause})
-            poke()
+            if ui.hud_on or o.hud_show_on_pause then poke() end     -- hidden: the flash and the PAUSED tag, no panel over the subtitles
         end
         ui.last_pause = S.pause
         request_render(0)
