@@ -300,25 +300,60 @@ Update-GitFolder -Repo $AnimeBuildRepo -StateKey 'animebuild' -RepoBranch $Anime
            @{ Find = '(?s)-- \[COLOR PALETTE\]\n.*?(?=local state = \{)'; Replace = ''; Required = $true }
            @{ Find = '(?s)-- \(Kept your exact button styling\)\n.*?(?=local function skip_action\(\))'
               Replace = @'
--- A card in nier's look (plate.lua), above the one of Up_Next.lua.
+-- A card in nier's look (plate.lua). It rides nier's bottom panel animation (user-data/nier-hud, 0..1):
+-- above the Up Next slot while the panel is up, near the bottom edge while it is hidden, staying above Up Next
+-- whenever that card is showing.
+local function skip_y1()
+    local v = plate.hud_vis()
+    local hidden_y = plate.low_y1
+    if plate.next_height then
+        hidden_y = plate.card_y(plate.next_y1, plate.low_y1) - plate.next_height - plate.skip_gap
+    end
+    return hidden_y + (plate.skip_y1 - hidden_y) * v
+end
+
+local function clear_card()
+    state.visible = false
+    state.y1 = nil
+    mp.set_osd_ass(1920, 1080, "")
+end
+
 local function draw_button(label, remaining, is_hovering)
-    paint_canvas((plate.card{y1 = 744, icon = "skip", label = "Skip " .. label, key = opts.skip_key, value = remaining, hover = is_hovering}))
+    state.visible = true
+    state.y1 = skip_y1()
+    paint_canvas((plate.card{y1 = state.y1, icon = "skip", label = "Skip " .. label, key = opts.skip_key, value = remaining, hover = is_hovering}))
 end
 
 local function draw_feedback(label)
-    paint_canvas((plate.card{y1 = 744, icon = "skip", label = "Skipped " .. label}))
+    paint_canvas((plate.card{y1 = state.y1 or skip_y1(), icon = "skip", label = "Skipped " .. label}))
 end
 
 
 '@ -replace "`r`n", "`n"
               Required = $true }
            @{ Find = '    local color = label_colors[^\n]*\n    draw_feedback\(state\.active_label or "Chapter", color\)'; Replace = '    draw_feedback(state.active_label or "Chapter")'; Required = $true }
-           @{ Find = 'target_x > 1400 and target_x < 1860 and target_y > 950 and target_y < 1010'; Replace = 'target_x > plate.x0 and target_x < plate.x1 and target_y > 696 and target_y < 744'; Required = $true }
+           @{ Find = 'if target_x > 1400 and target_x < 1860 and target_y > 950 and target_y < 1010'; Replace = 'local y1 = state.y1 or skip_y1()' + "`n" + '    if target_x > plate.x0 and target_x < plate.x1 and target_y > y1 - 48 and target_y < y1'; Required = $true }
            # Release ENTER and the mouse button when the next file loads.
            @{ Find = '(    state\.current_chapter_idx = -1\n)(    paint_canvas\(""\)\nend\n\nlocal function on_tick)'
               Replace = '$1    if state.key_bound then mp.remove_key_binding("skip-intro-action"); state.key_bound = false end' + "`n" +
                         '    if state.mouse_bound then mp.remove_key_binding("mouse-skip-action"); state.mouse_bound = false end' + "`n" + '$2'
               Required = $true }
+           # Redraw the card on every frame nier moves its bottom panel, and clear through clear_card().
+           @{ Find = 'mp\.add_periodic_timer\(0\.1, on_tick\)'
+              Replace = @'
+-- nier publishes its bottom panel's visibility frame by frame while it animates; follow it on those same frames.
+mp.observe_property("user-data/nier-hud", "native", function()
+    if not state.visible or state.is_skipping then return end
+    state.y1 = skip_y1()
+    draw_button(state.active_label, math.ceil(state.remaining_seconds), check_mouse_hover())
+end)
+
+mp.add_periodic_timer(0.1, on_tick)
+'@ -replace "`r`n", "`n"
+              Required = $true }
+           @{ Find = '    paint_canvas\(""\)'; Replace = '    clear_card()'; Required = $true }
+           # Upstream leaves trailing spaces on some lines; keep the installed file clean.
+           @{ Find = '(?m)[ \t]+$'; Replace = ''; Required = $false }
        );
        Header = "-- !!! AUTO-MANAGED by Update-MpvEnvironment.ps1 !!!`r`n-- Synced from upstream Chinna95P/mpv-anime-build (scripts/skip_intro.lua) with a card in nier's look; manual edits will be LOST.`r`n" }
     @{ Source = 'scripts\track-selector.lua'; Dest = 'scripts\track-selector.lua'; IsDir = $false;

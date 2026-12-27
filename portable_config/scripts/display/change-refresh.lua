@@ -244,6 +244,16 @@ function osdMessage(string)
     end
 end
 
+--shows the applied display mode: a nier notification card when nier is running, plain OSD otherwise
+local function displayModeMessage(width, height, rate)
+    if var.quitting then return end
+    if mp.get_property_native('user-data/nier-hud') ~= nil then
+        mp.commandv('script-message-to', 'nier', 'display-mode', tostring(width), tostring(height), tostring(rate))
+    elseif options.osd_output then
+        mp.osd_message("Display: " .. tostring(width) .. "x" .. tostring(height) .. " " .. tostring(rate) .. " Hz")
+    end
+end
+
 --calls the PowerShell helper to change the display resolution and rate
 function changeRefresh(width, height, rate, display)
     rate = tostring(rate)
@@ -314,7 +324,7 @@ function changeRefresh(width, height, rate, display)
     end
 
     var.applied_rate = rate
-    osdMessage("changing display " .. var.dnumber .. " to " .. width .. "x" .. height .. " " .. rate .. "Hz")
+    displayModeMessage(width, height, rate)
 
     --clears the memory for the display resolution
     var.current_width, var.current_height = 0, 0

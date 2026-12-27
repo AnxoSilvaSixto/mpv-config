@@ -1,8 +1,9 @@
 -- =================================================================================
 -- MPV-PC: "UP NEXT" INTERACTIVE (v4.0 — card in nier's look)
 -- Owned locally (no upstream sync): palette uses the same NieR colour tokens as
--- the interface; geometry is fixed 1920x1080 ASS coords; poll 10Hz early-outs when
--- playlist-count==1. Re-check by hand occasionally (no updater coverage).
+-- the interface; geometry is fixed 1920x1080 ASS coords and drops towards the bottom
+-- edge while nier's HUD is hidden; poll 10Hz early-outs when playlist-count==1.
+-- Re-check by hand occasionally (no updater coverage).
 -- =================================================================================
 
 local mp = require 'mp'
@@ -19,7 +20,10 @@ local state = {
     next_filename = nil,
     lines         = nil,     -- name and episode of the next file, broken into the lines of the card
     last_ass      = nil,
-    top           = 780      -- upper edge of the card on screen
+    top           = 0,       -- upper edge of the card on screen while it is visible
+    bottom        = 0,       -- lower edge of the card on screen while it is visible
+    seconds       = 0,       -- countdown shown on the card
+    hover         = false    -- pointer over the card
 }
 
 -- Modern mpv overlay API to completely eliminate flickering
@@ -89,13 +93,14 @@ local function paint(ass_text)
 end
 
 local function check_mouse_hover()
+    if not state.is_visible then return false end
     local mx, my = mp.get_mouse_pos()
     local osd_w, osd_h = mp.get_osd_size()
     if not osd_w or osd_w == 0 then return false end
     local scale_x = 1920 / osd_w
     local scale_y = 1080 / osd_h
     local tx, ty = mx * scale_x, my * scale_y
-    if tx > plate.x0 and tx < plate.x1 and ty > state.top and ty < 920 then return true end
+    if tx > plate.x0 and tx < plate.x1 and ty > state.top and ty < state.bottom then return true end
     return false
 end
 
@@ -109,15 +114,24 @@ local function card_lines(show_name, show_ep)
     return lines
 end
 
-local function draw_ui(seconds, is_hovering)
+local function paint_card()
+    local y1 = plate.card_y(plate.next_y1, plate.low_y1)
     local ass
-    ass, state.top = plate.card{y1 = 920, icon = "next", label = "Up next", value = seconds, lines = state.lines,
-        meter = {seconds, opts.trigger_time}, hover = is_hovering}
+    ass, state.top = plate.card{y1 = y1, icon = "next", label = "Up next", value = state.seconds, lines = state.lines,
+        meter = {state.seconds, opts.trigger_time}, hover = state.hover}
+    state.bottom = y1
+    plate.next_height = state.bottom - state.top
     paint(ass)
+end
+
+local function draw_ui(seconds, is_hovering)
+    state.seconds, state.hover = seconds, is_hovering
+    paint_card()
 end
 
 local function hide()
     if state.is_visible then paint(""); state.is_visible = false end
+    plate.next_height = nil
     state.next_filename = nil
     if state.mouse_bound then mp.remove_key_binding("click_next"); state.mouse_bound = false end
 end
@@ -168,6 +182,11 @@ end
 mp.register_script_message("toggle-state", function(val)
     opts.enabled = (val == "true")
     if not opts.enabled then hide() end
+end)
+
+-- nier publishes its bottom panel's visibility frame by frame while it animates; follow it on those same frames.
+mp.observe_property("user-data/nier-hud", "native", function()
+    if state.is_visible then paint_card() end
 end)
 
 mp.add_periodic_timer(0.1, on_tick)

@@ -17,7 +17,7 @@ It is the **default interface**: `script-opts/nier.conf` ships `enabled=yes`.
   bindings and an Interface submenu (live Day/Night theme and effect toggles).
 - Native pickers: subtitles (primary + secondary), audio, video, chapters, editions, playlist, audio devices, key
   bindings, and a file browser (Open file / Load subtitle; Windows drive list).
-- Notification cards for volume, speed, tracks and loop; mpv's own on-screen text restyled to match; a standby
+- Notification cards for volume, speed, tracks, loop and display mode changes; mpv's own on-screen text restyled to match; a standby
   screen when no file is loaded; a PAUSED tag; a thin progress line when the HUD is hidden.
 - Motion: ink wipes and lock-on brackets on hover, a small movement per icon, press and click ripples, a HUD that builds
   up piece by piece, a pause / resume flash, menus that unfold and slide, cards that roll their numbers, a theme
@@ -62,11 +62,13 @@ Script messages:
 
 ```
 script-message-to nier menu <main|subtitles|audio|video|chapters|playlist|editions|speed|audio-device|keybinds|browse|browse-subtitle|interface>
+script-message-to nier display-mode <width> <height> <rate>
 ```
 
 `script-message-to nier menu <id>` entries in the `#!` lines of your `input.conf` (`subtitles`, `audio`, `video`,
 `chapters`, `playlist`, `audio-device`, `editions`, `browse`, `keybinds`) open the matching native menu when they
-appear as menu items.
+appear as menu items. `display-mode` shows a notification card for the new display resolution and refresh rate
+(`change-refresh` sends it after switching modes).
 
 ## Motion
 

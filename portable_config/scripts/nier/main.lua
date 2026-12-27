@@ -46,6 +46,7 @@ local ui = {
     last_pause = nil,
     file_loaded_at = mp.get_time(),
     hud_on = false,           -- the bottom panel is (nearly) fully shown
+    hud_vis = 0,              -- last user-data/nier-hud value: 0..1 visibility of the bottom panel
     prev = {},                -- values toasts compare against
     px = -1, py = -1,         -- last pointer position that counted as movement
     live = false,             -- something on screen depends on playback time
@@ -58,6 +59,8 @@ local overlay = mp.create_osd_overlay('ass-events')
 overlay.z = 100
 local overlay_on = false
 local last_data, last_w, last_h
+-- Published from the start so other scripts (change-refresh) can tell nier is running and the media cards have a value.
+mp.set_property_number('user-data/nier-hud', 0)
 
 local function present(data, w, h)
     if data == last_data and w == last_w and h == last_h then return end
@@ -287,6 +290,11 @@ local function build_frame()
     ui.bars = ctx.vis_bottom > 0.01 or ctx.vis_top > 0.01
     ui.live = ui.bars or ctx.prog_vis > 0.01
     ui.hud_on = ctx.vis_bottom > 0.5
+    -- Published every frame it moves so the media cards ride the panel's own fade/slide, timing and animation speed.
+    if ctx.vis_bottom ~= ui.hud_vis then
+        ui.hud_vis = ctx.vis_bottom
+        mp.set_property_number('user-data/nier-hud', ctx.vis_bottom)
+    end
 
     -- hover changed because the layout moved under a still pointer: draw once more with the new state
     local hid = I.hover and I.hover.id or nil
@@ -446,6 +454,15 @@ I.init({
 })
 
 mp.register_script_message('menu', function(name) Menu.open(name or 'main') end)
+mp.register_script_message('display-mode', function(w, h, rate)
+    if not (w and h and rate) then return end
+    if o.toasts then
+        Toast.show('display', 'Display', {text = w .. '\195\151' .. h .. ' \194\183 ' .. rate .. ' Hz', icon = 'fullscreen', dur = 2.4})
+        request_render(0)
+    else
+        mp.osd_message('Display: ' .. w .. 'x' .. h .. ' ' .. rate .. ' Hz')
+    end
+end)
 
 mp.register_event('shutdown', function()
     I.release_all()
@@ -510,6 +527,7 @@ give_back = function()
     try(I.release_all)
     try(Thumbs.update, nil)
     try(clear_overlay)
+    try(mp.set_property_number, 'user-data/nier-hud', 0)
     if osc_before == 'yes' then
         try(mp.set_property, 'osc', 'yes')
         try(mp.commandv, 'script-message', 'osc-visibility', 'auto', 'no-osd')

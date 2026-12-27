@@ -52,6 +52,25 @@ end
 M.x0, M.x1 = 1450, 1850
 M.text_width = 316
 
+-- Lower edges of the cards on the 1920x1080 canvas. nier publishes user-data/nier-hud (0..1), the exact visibility
+-- of its bottom panel: 1 while it is up (cards sit above it), 0 while it is hidden (cards near the bottom edge).
+M.skip_y1, M.next_y1 = 744, 920
+M.low_y1 = 1035                      -- lower edge near the bottom edge while the HUD is hidden (5 px shadow -> 40 px margin)
+M.skip_gap = 45                      -- Skip lower edge to Up Next upper edge (shadow leaves 40 px)
+M.next_height = nil                  -- height of the Up Next card while it is on screen, set by Up_Next.lua
+
+function M.hud_vis()
+    local v = mp.get_property_native('user-data/nier-hud')
+    if type(v) ~= 'number' then return 0 end
+    return math.max(0, math.min(1, v))
+end
+
+-- A card rides nier's bottom panel visibility: same frames, same curve, same animation speed.
+function M.card_y(shown, hidden)
+    local v = M.hud_vis()
+    return hidden + (shown - hidden) * v
+end
+
 function M.card(o)
     local ink, paper = colour("osd-color", "454138"), colour("osd-back-color", "dcd8c0")
     if o.hover then ink, paper = paper, ink end
