@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory=$true)][int]$Height,
     [Parameter(Mandatory=$true)][int]$Rate,
     [Parameter(Mandatory=$true)][string]$DeviceName,
-    [int]$BitDepth = 32
+    [int]$BitDepth = 32,
+    [switch]$TestOnly
 )
 
 $signature = @'
@@ -62,7 +63,8 @@ public class DisplayHelper {
 Add-Type -TypeDefinition $signature -ErrorAction Stop
 
 $ENUM_CURRENT_SETTINGS = -1
-$CDS_UPDATEREGISTRY = 0x01
+$CDS_TEST = 0x02
+$CDS_DYNAMIC = 0x00  # Dynamic switch, not saved to the registry. CDS_FULLSCREEN reverts when this helper exits.
 $DM_BITSPERPEL = 0x00040000
 $DM_PELSWIDTH = 0x00080000
 $DM_PELSHEIGHT = 0x00100000
@@ -93,28 +95,45 @@ if ($readOk -eq 0) {
 
 Write-Output "Current mode before change: $($dm.dmPelsWidth)x$($dm.dmPelsHeight) @ $($dm.dmDisplayFrequency)Hz, $($dm.dmBitsPerPel)bpp"
 
+$before = $dm
+if ($dm.dmPelsWidth -eq $Width -and $dm.dmPelsHeight -eq $Height -and
+    $dm.dmDisplayFrequency -eq $Rate -and $dm.dmBitsPerPel -eq $BitDepth) {
+    Write-Output 'Mode already active'
+    exit 0
+}
 $dm.dmPelsWidth = $Width
 $dm.dmPelsHeight = $Height
 $dm.dmDisplayFrequency = $Rate
 $dm.dmBitsPerPel = $BitDepth
 $dm.dmFields = $DM_PELSWIDTH -bor $DM_PELSHEIGHT -bor $DM_DISPLAYFREQUENCY -bor $DM_BITSPERPEL
 
-try {
-    # Now and then the driver refuses a mode (-1) that it accepts a few seconds later, so try again after 0.5, 1 and 1.5 s.
-    for ($try = 1; $try -le 4; $try++) {
-        $result = [DisplayHelper]::ChangeDisplaySettingsEx($DeviceName, [ref]$dm, [IntPtr]::Zero, $CDS_UPDATEREGISTRY, [IntPtr]::Zero)
-        if ($result -ne -1 -or $try -eq 4) { break }
-        Start-Sleep -Milliseconds (500 * $try)
-    }
-} catch {
-    Write-Error "ChangeDisplaySettingsEx threw an exception: $($_.Exception.Message)"
-    exit 1
+$test = [DisplayHelper]::ChangeDisplaySettingsEx($DeviceName, [ref]$dm, [IntPtr]::Zero, $CDS_TEST, [IntPtr]::Zero)
+if ($test -ne 0) { Write-Error "Mode test failed ($test) for $DeviceName"; exit 1 }
+if ($TestOnly) { Write-Output 'Test passed, no switch requested'; exit 0 }
+for ($attempt = 1; $attempt -le 4; $attempt++) {
+    $result = [DisplayHelper]::ChangeDisplaySettingsEx($DeviceName, [ref]$dm, [IntPtr]::Zero, $CDS_DYNAMIC, [IntPtr]::Zero)
+    if ($result -ne -1 -or $attempt -eq 4) { break }
+    Start-Sleep -Milliseconds (500 * $attempt)
 }
+if ($result -ne 0) { Write-Error "Mode request failed ($result)"; exit 1 }
 
-switch ($result) {
-    0       { Write-Output "SUCCESS: $DeviceName -> ${Width}x${Height} @ ${Rate}Hz"; exit 0 }
-    1       { Write-Output "RESTART_REQUIRED: $DeviceName"; exit 0 }
-    -1      { Write-Error "FAILED (DISP_CHANGE_FAILED): the display driver refused this mode for $DeviceName"; exit 1 }
-    -2      { Write-Error "FAILED (DISP_CHANGE_BADMODE): $DeviceName does not support ${Width}x${Height} @ ${Rate}Hz @ ${BitDepth}bpp as a combination"; exit 1 }
-    default { Write-Error "FAILED: ChangeDisplaySettingsEx returned $result for $DeviceName"; exit 1 }
+# Verify against a new structure. A driver can accept a request yet select a
+# different mode. Windows reports fractional refresh rates as their integer
+# floor (24 -> 23, 60 -> 59), so accept that one-step difference too.
+$actual = New-Object DisplayHelper+DEVMODE
+$actual.dmSize = $structSize
+for ($i=0; $i -lt 5; $i++) {
+    if ([DisplayHelper]::EnumDisplaySettings($DeviceName,-1,[ref]$actual) -and
+        $actual.dmPelsWidth -eq $Width -and $actual.dmPelsHeight -eq $Height -and
+        $actual.dmBitsPerPel -eq $BitDepth -and
+        ($actual.dmDisplayFrequency -eq $Rate -or $actual.dmDisplayFrequency -eq ($Rate - 1))) {
+        $reported = if ($actual.dmDisplayFrequency -eq $Rate) { '' } else { " (Windows reports $($actual.dmDisplayFrequency) Hz)" }
+        Write-Output "Verified $DeviceName at $($Width)x$Height $Rate Hz$reported"
+        exit 0
+    }
+    Start-Sleep -Milliseconds 100
 }
+$before.dmFields = $dm.dmFields
+$undo = [DisplayHelper]::ChangeDisplaySettingsEx($DeviceName,[ref]$before,[IntPtr]::Zero,$CDS_DYNAMIC,[IntPtr]::Zero)
+Write-Error "Mode readback mismatch. Restore returned $undo. Check Windows Advanced display settings."
+exit 1

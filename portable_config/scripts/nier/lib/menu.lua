@@ -14,6 +14,8 @@ local I = require('lib/input')
 local HUD = require('lib/hud')
 local Ov = require('lib/overlays')
 
+local Signal = require('lib/signal')
+local Library = require('lib/library')
 local Menu = {}
 
 local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
@@ -93,6 +95,8 @@ local function rebuild(f, keep)
 end
 
 local function new_frame(def, dir)
+    -- A stationary pointer must not override the active track or chapter on entry.
+    nav_at=mp.get_time()
     uid = uid + 1
     local f = {def = def, uid = uid, sel = 1, scroll = 0, query = '', born = mp.get_time(), dir = dir or 1,
         items = {}, view = {}, rows = 8, hints = {}, q_t0 = -10}
@@ -152,6 +156,7 @@ end
 
 function Menu.close()
     if #stack == 0 or closing then return end
+    Library.hide()
     closing = true
     close_at = 0
     I.set_modal(nil)
@@ -172,6 +177,7 @@ function Menu.back()
         stack[#stack] = nil
         local prev = stack[#stack]
         prev.born, prev.dir = mp.get_time(), -1
+        nav_at=prev.born
         serial = serial + 1
     else
         Menu.close()
@@ -324,24 +330,66 @@ local function info_layout(ctx, f, dw)
     local cmds = {}
     local function text(x, y, str, o) cmds[#cmds + 1] = {x = x, y = y, str = str, o = o} end
     local item = f.view[f.sel]
-    local x, y, w = px(22), px(56), dw - px(44)
+    local x, y, w = px(26), px(16), dw - px(46)
     if item and not item.separator then
-        local tsz = fs(17)
+        if item.number or item.track_id then
+            local prefix=item.number and 'CHAPTER' or 'TRACK'
+            local tag=string.format('%s  %02d',prefix,item.number or item.track_id)
+            text(x,y+px(6),tag,{font='semibold',size=fs(10.75),sp=ctx.scale*1.6,color=P.mute,max_w=w*0.52})
+            if item.active then
+                text(x+w,y+px(6),item.number and 'CURRENT' or 'SELECTED',
+                    {font='semibold',size=fs(10.75),sp=ctx.scale*1.45,an=6,color=P.ink,max_w=w*0.46})
+            end
+            y=y+px(21)
+        end
+        local tsz = fs(18)
         local lines = G.wrap('medium', item.title or '', tsz, w, 0, 3)
         local lh = line_height(tsz)
         for k, ln in ipairs(lines) do
             text(x, y + (k - 0.5) * lh, ln, {font = 'medium', size = tsz, color = P.ink, valign = 'mixed'})
         end
         y = floor(y + #lines * lh + 0.5) + px(10)
+        -- Show the actual choices and shortcuts for branches parsed from input.conf.
+        if type(item.submenu)=='table' and item.submenu.items then
+            local entries=item.submenu.items
+            local count=0
+            local step=max(px(27),line_height(fs(13.5)))
+            cmds[#cmds+1]={rule=true,x=x,y=y,w=w}
+            y=y+px(9)
+            local limit=max(2,min(7,floor((ctx.H-px(390))/step)))
+            for _,e in ipairs(entries) do
+                if not e.separator and count<limit then
+                    local name=(e.title or ''):gsub('%s*%b()','')
+                    local hint=e.hint or ''
+                    local mid=y+step/2
+                    local key_w=min(w*0.43,Font.width('medium',hint,fs(11),ctx.scale)+px(12))
+                    if hint~='' then
+                        cmds[#cmds+1]={key=true,x=x+w-key_w,y=mid,w=key_w,h=max(px(19),fs(15))}
+                        text(x+w-key_w/2,mid,hint,{size=fs(11),font='medium',color=P.ink,an=5,
+                            sp=ctx.scale,max_w=key_w-px(10)})
+                    else
+                        key_w=0
+                    end
+                    text(x,mid,name,{size=fs(14),color=P.ink2,max_w=w-key_w-px(10),valign='mixed'})
+                    y=y+step
+                    count=count+1
+                end
+            end
+            if count<#entries then
+                text(x,y+step/2,'+ '..(#entries-count)..' MORE',{font='semibold',size=fs(11),color=P.mute,sp=ctx.scale})
+                y=y+step
+            end
+            return cmds,floor(y+px(15))
+        end
         local rows = {}
-        if item.hint and item.hint ~= '' then rows[#rows + 1] = {item.key_label or 'Value', item.hint} end
+        if not item.track_id and item.hint and item.hint ~= '' then rows[#rows + 1] = {item.key_label or 'Value', item.hint} end
         for _, d in ipairs(item.details or {}) do rows[#rows + 1] = d end
         local about = item.description ~= '' and item.description
         if #rows > 0 or about then cmds[#cmds + 1] = {rule = true, x = x, y = y, w = w} end
         y = y + px(14)
         local lsz, vsz = fs(11), fs(13.5)
         for _, r in ipairs(rows) do
-            text(x, y + px(8), upper(r[1]), {font = 'semibold', size = lsz, color = P.mute, sp = px(1.6)})
+            text(x, y + px(8), upper(r[1]), {font = 'semibold', size = lsz, color = P.mute, sp = ctx.scale*1.1, max_w = px(96)})
             local vl = G.wrap('regular', tostring(r[2]), vsz, w - px(100), 0, 2)
             for k, ln in ipairs(vl) do
                 text(x + px(100), y + px(8) + (k - 1) * line_height(vsz) * 0.9, ln,
@@ -349,9 +397,20 @@ local function info_layout(ctx, f, dw)
             end
             y = y + max(px(22), #vl * line_height(vsz) * 0.9 + px(4))
         end
+        if item.span and S.dur>0 and item.span[2] and item.span[2]>item.span[1] then
+            local l=U.clamp(item.span[1]/S.dur,0,1)
+            local t=U.clamp(item.span[2]/S.dur,l,1)
+            y=y+px(11)
+            cmds[#cmds+1]={span=true,x=x,y=y,w=w,from=l,to=t}
+            y=y+px(23)
+            local hours=S.dur>=3600
+            text(x,y,U.time(0,hours),{font='medium',size=fs(11),color=P.mute,sp=ctx.scale*0.6})
+            text(x+w,y,U.time(S.dur,hours),{font='medium',size=fs(11),color=P.mute,sp=ctx.scale*0.6,an=6})
+            y=y+px(6)
+        end
         if about then
             if #rows > 0 then y = y + px(6) end
-            local dsz = fs(13)
+            local dsz = fs(14.5)
             local dl = G.wrap('regular', about, dsz, w, 0, 6)
             for k, ln in ipairs(dl) do
                 text(x, y + (k - 0.5) * line_height(dsz), ln, {font = 'regular', size = dsz, color = P.ink2, valign = 'mixed'})
@@ -359,24 +418,97 @@ local function info_layout(ctx, f, dw)
             y = y + #dl * line_height(dsz)
         end
     else
-        text(x, y + px(10), 'NO SELECTION', {font = 'regular', size = fs(12.5), color = P.mute, sp = px(2)})
-        y = y + px(24)
+        if f.query~='' then
+            text(x,y+px(8),'SEARCH',{font='semibold',size=fs(11),color=P.mute,sp=ctx.scale*1.6})
+            text(x,y+px(36),'Press Esc to show all entries.',{size=fs(14),color=P.ink,max_w=w,valign='mixed'})
+            y=y+px(48)
+        else
+            text(x,y+px(10),f.def.empty or 'No selection',{size=fs(14),color=P.ink2,max_w=w})
+            y=y+px(24)
+        end
     end
-    return cmds, floor(y + 0.5) + px(22)
+    return cmds, floor(y + 0.5) + px(16)
 end
 
-local function draw_info(ctx, cmds, dx, py, dw, dh, alpha, slide)
-    local c, P, px, line = ctx.c, ctx.P, ctx.px, ctx.line
-    HUD.panel(ctx, dx, py, dw, dh, {shadow = false})
-    c:clip_push(dx, py, dw, dh)
-    c:push_t(slide, 0)
+-- Main menu only. The status card reads the active file and tracks from the player.
+local function status(ctx,x,y,w,h,alpha)
+    local c,P,px,fs = ctx.c,ctx.P,ctx.px,ctx.fs
+    ctx.playback_status=true
+    local left,right = x+px(20),x+w-px(20)
+    local dy = px(19)
+    HUD.panel(ctx,x,y,w,h)
+    c:rect(x,y,w,px(38),P.ink,1)
     c:push_a(alpha)
-    Ov.heading(ctx, dx + px(18), py + px(27), dw - px(36), 'Info')
-    for _, cmd in ipairs(cmds) do
-        if cmd.rule then
-            c:rect(dx + cmd.x, py + cmd.y, cmd.w, line, P.ink, 0.4)
+    Icons.draw(c,S.pause and 'pause' or 'play',left+px(5),y+dy,px(13),P.paper,1)
+    c:text(left+px(22),y+dy,S.eof and 'END' or (S.pause and 'PAUSED' or 'PLAYING'),
+        {font='medium',size=fs(12),sp=px(2),color=P.paper,max_w=w*0.32})
+    local stamp=U.time(S.pos or 0,S.dur>=3600)..(S.dur>0 and ('   /   '..U.time(S.dur)) or '')
+    c:text(right,y+dy,stamp,{an=6,font='medium',size=fs(12),color=P.paper,sp=ctx.scale*0.8,max_w=w*0.5})
+    c:text(left,y+px(64),S.title~='' and S.title or 'Untitled',
+        {font='medium',size=fs(20),color=P.ink,max_w=right-left,valign='mixed'})
+    local bar=y+px(88)
+    c:rect(left,bar,right-left,px(3),P.ink,0.22)
+    if S.dur>0 then
+        local pos=(right-left)*U.clamp(S.pos/S.dur,0,1)
+        c:rect(left,bar,pos,px(3),P.ink,1)
+        c:diamond(left+pos,bar+px(1.5),px(5),P.paper,1)
+        c:diamond(left+pos,bar+px(1.5),px(3.5),P.accent,1)
+    end
+    local function row(i,label,value)
+        local cy=y+px(115+26*i)
+        c:text(left,cy,label,{font='semibold',size=fs(10.75),sp=ctx.scale*1.6,color=P.mute,max_w=w*0.30})
+        c:text(right,cy,value,{font='medium',size=fs(13.5),color=P.ink,an=6,max_w=w*0.55,valign='mixed'})
+    end
+    local chapter=HUD.chapter_at(S.pos)
+    row(0,'CHAPTER',chapter and chapter~='' and chapter or (#S.chapters>0 and tostring(mp.get_property_number('chapter',-1)+1) or '—'))
+    if S.n_audio==0 and S.video then
+        local v=S.video
+        local detail=upper(v.codec or 'Video'):gsub('^H264$','H.264'):gsub('^HEVC$','H.265')
+        if v['demux-w'] and v['demux-h'] then
+            detail=detail..'   /   '..v['demux-w']..'\195\151'..v['demux-h']
+        end
+        row(1,'VIDEO',detail)
+    else
+        row(1,'AUDIO',S.audio and provider.track_name(S.audio) or 'Off')
+    end
+    row(2,'SUBTITLES',S.sub and (S.sub_hidden and 'Hidden' or provider.track_name(S.sub)) or (S.n_sub>0 and 'Off' or '—'))
+    c:pop_a()
+end
+
+local function draw_info(ctx,cmds,dx,py,dw,dh,alpha,slide)
+    local c,P,px,line=ctx.c,ctx.P,ctx.px,ctx.line
+    HUD.panel(ctx,dx,py,dw,dh)
+    c:clip_push(dx,py,dw,dh)
+    c:rect(dx,py,px(4),dh,P.ink,0.96)
+    c:rect(dx+px(7),py,line,dh,P.ink,0.7)
+    c:push_t(slide,0)
+    c:push_a(alpha)
+    for _,cmd in ipairs(cmds) do
+        if cmd.span then
+            local h=px(5)
+            local x,y=dx+cmd.x,py+cmd.y
+            local from,to=x+cmd.w*cmd.from,x+cmd.w*cmd.to
+            c:rect(x,y,cmd.w,h,P.ink,0.22)
+            if #S.chapters<80 then
+                for _,ch in ipairs(S.chapters) do
+                    local t=ch.time and ch.time/S.dur
+                    if t and t>0 and t<1 then
+                        c:rect(x+cmd.w*t,y-h/2,ctx.line,h*2,P.ink,0.42)
+                    end
+                end
+            end
+            c:rect(from,y,max(1,to-from),h,P.ink,1)
+            c:diamond(from,y+h/2,h*1.25,P.paper,1)
+            c:diamond(from,y+h/2,h*0.86,P.accent,1)
+            c:rect(to,y-h/2,ctx.line,h*2,P.ink,1)
+        elseif cmd.key then
+            local x,y=dx+cmd.x,py+cmd.y-cmd.h/2
+            c:rect(x,y,cmd.w,cmd.h,P.ink,0.085)
+            c:rect(x,y+cmd.h-line,cmd.w,line,P.ink,0.36)
+        elseif cmd.rule then
+            c:rect(dx+cmd.x,py+cmd.y,cmd.w,line,P.ink,0.38)
         else
-            c:text(dx + cmd.x, py + cmd.y, cmd.str, cmd.o)
+            c:text(dx+cmd.x,py+cmd.y,cmd.str,cmd.o)
         end
     end
     c:pop_a()
@@ -425,6 +557,13 @@ function Menu.draw(ctx)
     local f = stack[#stack]
     local c, P, px, fs, line, W, H, o = ctx.c, ctx.P, ctx.px, ctx.fs, ctx.line, ctx.W, ctx.H, ctx.o
     local live = not closing
+    if live and f.def.live_interval then
+        if not f.sample_due or ctx.now>=f.sample_due then
+            rebuild(f,true)
+            f.sample_due=ctx.now+f.def.live_interval
+        end
+        ctx.wake(math.max(0.01,f.sample_due-ctx.now))
+    end
 
     -- veil: with flourish it is drawn out from the middle, together with the line the panel unfolds from
     local fancy = o.flourish
@@ -436,21 +575,27 @@ function Menu.draw(ctx)
     -- openings. So the edge comes last, once the panels stand still, instead of holding up the first frame.
     local edge = ctx.A.smooth('menu:edge', target == 1 and p > 0.9 and 1 or 0, 12.5, 0, target == 0 and 0.1 or nil)
     c:vignette(0, 0, W, H, o.vignette * edge, '000000')
-    if o.grid then c:grid(0, 0, W, H, px(24), line, P.paper, o.grid_opacity * 0.9 * p) end
+    local bright=Ov.bright(P)
+    if o.grid then c:grid(0,0,W,H,max(5,px(12)),1,bright,o.grid_opacity*0.49*p) end
+    if W>px(560) and H>px(405) then
+        local m=px(22)
+        Signal.rule(c,m,m,W-2*m,ctx.scale,bright,0.55*p,1)
+        Signal.rule(c,m,H-m,W-2*m,ctx.scale,bright,0.55*p,-1)
+    end
     if live then c:hit(0, 0, W, H, 'menu:veil', {on_click = Menu.close}) end
 
     -- geometry
     local rowH = px(o.menu_item_height)
     local panelW = min(px(o.menu_width), W - px(24))
     local descW = (o.menu_description and W >= panelW + px(420)) and min(px(360), floor(panelW * 0.86)) or 0
-    local gap = descW > 0 and px(14) or 0
+    local gap = descW > 0 and px(26) or 0
     local groupW = panelW + gap + descW
     local gx = floor((W - groupW) / 2)
-    local head_h, foot_h = px(58), px(40)
+    local head_h, foot_h = px(60), px(45)
     local search_t = f.query ~= '' and px(46) or 0
     local search_h = fancy and ctx.A.smooth('menu:sh:' .. f.uid, search_t, 20, search_t, 1) or search_t
-    local avail = H - px(90) - head_h - foot_h - search_t
-    local rows = max(2, min(#f.view, floor(avail / rowH)))
+    local avail = H - px(94) - head_h - foot_h - search_t
+    local rows = max(f.query~='' and 1 or 2, min(#f.view, floor(avail / rowH)))
     if #f.view == 0 then rows = 2 end
     f.rows = rows
     ensure_visible(f)
@@ -459,21 +604,39 @@ function Menu.draw(ctx)
     local rows_s = fancy and ctx.A.smooth('menu:rows:' .. stack[1].uid, rows, 16, rows) or rows
     local body_h = rows_s * rowH
     local panelH = head_h + search_h + body_h + foot_h
-    local py = floor((H - panelH) / 2) - px(8)
-    local info_cmds, info_h
-    if descW > 0 then
-        local want
-        info_cmds, want = info_layout(ctx, f, descW)
-        -- a short list must not cut the details off: the column may be taller than the list, down to the window's edge
-        info_h = ctx.A.smooth('menu:infoh:' .. stack[1].uid, U.clamp(want, px(150), max(px(150), H - py - px(24))), 18, nil, 1)
-    end
-    local groupH = max(panelH, info_h or 0)
-
+    local py = floor((H - panelH) / 2)
+    local summary = (not S.idle and descW>0 and f.def.id=='main' and panelH>=px(386) and f.query=='') and px(194) or 0
+    local offset = summary>0 and summary+px(18) or 0
     -- hover selects, unless the keyboard (or wheel) moved the selection more recently than the pointer
     local hid = ctx.hover_id
     if live and hid and hid:sub(1, 9) == 'menu:row:' and S.mouse_moved_at > nav_at then
         local i = tonumber(hid:sub(10))
         if i and f.view[i] and selectable(f.view[i]) then f.sel = i end
+    end
+
+    local info_cmds, info_h
+    if descW > 0 then
+        local want
+        info_cmds, want = info_layout(ctx, f, descW)
+        -- a short list must not cut the details off: the column may be taller than the list, down to the window's edge
+        info_h = ctx.A.smooth('menu:infoh:' .. stack[1].uid, U.clamp(want, px(80), max(px(80), H - py - offset - px(44))), 18, nil, 1)
+    end
+    local groupH = max(panelH, offset+(info_h or 0))
+
+    local pw2=math.min(descW,px(260))
+    local ph2=math.floor(pw2*134/240)
+    local y2=py+offset+math.floor(info_h or 0)+px(12)
+    if live and f.def.id=='continue' and p>0.97 and descW>0 and y2+ph2<H-px(12) then
+        Library.preview(f.view[f.sel],gx+panelW+gap,y2,pw2,ph2)
+    else Library.hide() end
+
+    -- Only a click outside the panels dismisses this menu. Real rows take precedence.
+    if live then
+        c:hit(gx,py,panelW,panelH,'menu:paper',{})
+        if descW>0 then
+            if summary>0 then c:hit(gx+panelW+gap,py,descW,summary,'menu:status',{}) end
+            c:hit(gx+panelW+gap,py+offset,descW,info_h,'menu:details',{})
+        end
     end
 
     -- unfold animation: a line grows sideways, then opens vertically
@@ -486,21 +649,13 @@ function Menu.draw(ctx)
     local gh = ch + (groupH - panelH) * ph          -- the same window for the info column, down to its own lower edge
     local content_a = U.clamp((p - 0.3) / 0.5, 0, 1)
 
-    if fancy then
-        -- four brackets close in on the menu while it opens and stay around it
-        local bk = U.ease.out_cubic(U.clamp((p - 0.1) / 0.6, 0, 1))
-        local mg = px(9) + px(26) * (1 - bk)
-        c:brackets(gx - mg, py - mg, groupW + 2 * mg, groupH + 2 * mg, px(22), line * 2, Ov.bright(P), 0.75 * bk)
-    end
-
     if o.shadows then
-        c:clip_push(cx0, cy0, cw + px(8), gh + px(8))
-        c:rect(gx + px(5), py + px(5), panelW, panelH, P.ink, 0.2)
-        if descW > 0 then c:rect(gx + panelW + gap + px(5), py + px(5), descW, info_h, P.ink, 0.2) end
+        c:clip_push(cx0,cy0,cw+px(6),gh+px(6))
+        c:rect(gx+px(5),py+px(5),panelW,panelH,P.veil,0.38)
         c:clip_pop()
     end
-    c:clip_push(cx0, cy0, cw, ch)
-    HUD.panel(ctx, gx, py, panelW, panelH, {shadow = false})
+    c:clip_push(cx0,cy0,cw,ch)
+    HUD.panel(ctx,gx,py,panelW,panelH,{shadow=false})
 
     -- content transition when navigating between frames
     local age = ctx.A.age(f.born)
@@ -510,53 +665,43 @@ function Menu.draw(ctx)
     c:push_t((1 - e) * px(28) * f.dir, 0)
     c:push_a(content_a * (0.25 + 0.75 * e))
 
-    -- header
-    local hcy = py + head_h / 2
-    local depth = #stack
-    local tx = gx + px(44)
-    if depth > 1 then
-        local bs = px(32)
-        local bx, by = gx + px(12), hcy - bs / 2
-        local bid = 'menu:back'
-        local st = HUD.plate(ctx, bid, bx, by, bs, bs, {shadow = false, brackets = false})
-        HUD.tone(ctx, st, function(col)
-            -- the chevron steps back (left) once when the pointer arrives
-            local nudge = (fancy and st.age) and -U.bump(U.seg(st.age, 0, 0.35)) * bs * 0.12 or 0
-            Icons.draw(c, 'chevron', bx + bs / 2 + nudge, by + bs / 2, bs * 0.6, col, 1, 'l')
-        end)
-        HUD.plate_end(ctx, st)
-        if fancy and st.age and st.age < 0.5 then ctx.A.keep_alive() end
-        if live then c:hit(bx, by, bs, bs, bid, {on_click = Menu.back}) end
-        tx = gx + px(54)
+    -- A dark running head, with one control for stepping back up the tree.
+    local hcy = py+(head_h-px(8))/2
+    local depth=#stack
+    local tx=gx+px(53)
+    c:rect(gx,py,panelW,head_h-px(8),P.ink,1)
+    if depth>1 then
+        local id='menu:back'
+        local k=HUD.hover_of(ctx,id)
+        local w=head_h-px(8)
+        c:rect(gx,py,w,w,P.paper,k*0.18)
+        Icons.draw(c,'chevron',gx+w/2-px(3)*k,hcy,px(22),P.paper,1,'l')
+        if live then c:hit(gx,py,w,w,id,{on_click=Menu.back}) end
+        tx=gx+w+px(5)
     else
-        c:diamond(gx + px(26), hcy, px(5), P.ink, 1)
+        Signal.seal(c,gx+px(26),hcy,px(13),P.paper,1)
     end
-    local n_sel, rank = 0, 0      -- separators do not count
-    for i, it in ipairs(f.view) do
+    local n_sel,rank=0,0
+    for i,it in ipairs(f.view) do
         if selectable(it) then
-            n_sel = n_sel + 1
-            if i <= f.sel then rank = n_sel end
+            n_sel=n_sel+1
+            if i<=f.sel then rank=n_sel end
         end
     end
-    local counter = string.format('%02d / %02d', rank, n_sel)
-    local cw_txt = c:text(gx + panelW - px(20), hcy, counter, {font = 'medium', size = fs(12.5), color = P.mute, sp = px(1.5), an = 6})
-    local title = upper(f.def.title or '')
-    local tmax = panelW - (tx - gx) - cw_txt - px(34)
-    local tops                                  -- the title is typed out when the frame opens
-    if fancy and age < 0.8 then tops = function(i) return U.seg((age - 0.08) * 45, i - 1, i) end end
-    -- small line above the title: what the picker is for (def.kicker) or, in a submenu, the menu it came from
-    local kicker = f.def.kicker
-    if kicker == nil and depth > 1 then kicker = stack[depth - 1].def.title or '' end
-    if kicker ~= nil then
-        local parent = upper(kicker)
-        c:text(tx, hcy - px(11), parent, {font = 'regular', size = fs(10.5), color = P.mute, sp = px(2), max_w = tmax})
-        c:text(tx, hcy + px(9), title, {font = 'semibold', size = fs(15), color = P.ink, sp = px(2.6), max_w = tmax, ops = tops})
+    local counter=string.format('%02d  /  %02d',rank,n_sel)
+    local cw_txt=c:text(gx+panelW-px(19),hcy,counter,{font='medium',size=fs(12),color=P.paper,sp=ctx.scale*1.35,an=6})
+    local title=f.def.id=='main' and 'SYSTEM' or upper(f.def.title or '')
+    local tmax=panelW-(tx-gx)-cw_txt-px(32)
+    local tops
+    if fancy and age<0.7 then tops=function(i) return U.seg((age-0.045)*60,i-1,i) end end
+    local kicker=f.def.kicker or (depth>1 and stack[depth-1].def.title or nil)
+    if kicker and upper(kicker)==title then kicker=nil end
+    if kicker then
+        c:text(tx,hcy-px(10),upper(kicker),{font='medium',size=fs(10),color=P.paper,op=0.76,sp=px(2),max_w=tmax})
+        c:text(tx,hcy+px(9),title,{font='medium',size=fs(15),color=P.paper,sp=ctx.scale*2.35,max_w=tmax,ops=tops})
     else
-        c:text(tx, hcy, title, {font = 'semibold', size = fs(15), color = P.ink, sp = px(2.6), max_w = tmax, ops = tops})
+        c:text(tx,hcy,title,{font='medium',size=fs(19),color=P.paper,sp=ctx.scale*3.4,max_w=tmax,ops=tops})
     end
-    c:rect(gx + px(14), py + head_h - line, panelW - px(28), line, P.ink, 0.55)
-    c:rect(gx + px(14), py + head_h - px(4), line, px(4), P.ink, 0.55)
-    c:rect(gx + panelW - px(14) - line, py + head_h - px(4), line, px(4), P.ink, 0.55)
 
     -- search field
     local ly = py + head_h + search_h
@@ -565,10 +710,10 @@ function Menu.draw(ctx)
         HUD.recess(ctx, gx + px(10), sy + px(6), panelW - px(20), search_h - px(12))
         c:frame(gx + px(10), sy + px(6), panelW - px(20), search_h - px(12), line, P.ink, 0.35)
         Icons.draw(c, 'search', gx + px(30), sy + search_h / 2, px(18), P.ink, 1)
-        local qw = c:text(gx + px(48), sy + search_h / 2, f.query, {font = 'medium', size = fs(15), color = P.ink,
+        local qw = c:text(gx + px(48), sy + search_h / 2, Font.query(f.query,fs(15),panelW-px(150)), {font = 'medium', size = fs(15), color = P.ink,
             max_w = panelW - px(150), valign = 'mixed'})
         local cur_on = true
-        if fancy and ctx.A.speed > 0 then
+        if fancy and o.ambient_motion and ctx.A.speed > 0 then
             -- solid while typing, blinking when left alone
             local since = ctx.now - f.q_t0
             local blink_ph = since % 1.1
@@ -581,7 +726,7 @@ function Menu.draw(ctx)
     end
 
     -- list
-    local rx, rw = gx + px(10), panelW - px(28)
+    local rx, rw = gx + px(22), panelW - px(40)
     local top = ctx.A.smooth('menu:scroll:' .. f.uid, f.scroll, 20, f.scroll)
     local bar_row = ctx.A.spring('menu:bar:' .. f.uid, f.sel, 640, 0.8, f.sel)
     c:clip_push(gx, ly, panelW, body_h)
@@ -613,6 +758,13 @@ function Menu.draw(ctx)
         return U.ease.out_cubic(U.seg(age, d, d + 0.22))
     end
 
+    -- Quiet backing strips, with a square marker on each command.
+    for i=first,last do
+        if not f.view[i].separator then
+            local sy=ly+(i-1-top)*rowH
+            c:rect(rx,sy+px(2),rw,rowH-px(4),P.ink,0.084*row_in(i))
+        end
+    end
     local function draw_rows(col_title, col_hint, col_sep, register)
         local function hint_o(op)
             return {font = 'regular', size = fs(12), color = col_hint, op = op, sp = px(1.2), an = 6, max_w = rw * 0.42}
@@ -658,16 +810,24 @@ function Menu.draw(ctx)
                     end
                     right = right - hw - px(16)
                 end
-                local ax = rx + px(28) + lean
-                if item.active then
-                    local r = px(4)
+                local ax = rx + px(19) + lean
+                if item.number then
+                    local num=string.format('%02d',item.number)
+                    local colour=item.active and col_title or col_hint
+                    c:text(ax,cy,num,{font='semibold',size=fs(11.5),sp=ctx.scale,an=5,
+                        color=colour,op=dim,max_w=px(33)})
+                    if item.active then c:diamond(ax,cy+px(11),px(3),col_title,dim) end
+                elseif item.active then
+                    local r = px(6)
                     if rec then r = r * U.ease.out_back(ctx.A.prog(rec.a0, 0.3)) end      -- pops in when it becomes active
-                    c:diamond(ax, cy, r, col_title, dim)
+                    c:diamond(ax,cy,r,col_title,dim)
+                elseif not item.icon then
+                    c:rect(ax-px(4),cy-px(4),px(8),px(8),col_title,0.72*dim)
                 end
-                if item.icon then Icons.draw(c, item.icon, ax, cy, px(18), col_title, dim) end
+                if item.icon then Icons.draw(c, item.icon, ax, cy, px(19), col_title, dim) end
                 -- the same room for every row, so a long title is not cut at another letter once it is selected
-                local room = right - rx - px(46) - (fancy and px(5) or 0)
-                c:text(rx + px(46) + lean, cy, item.title or '', {font = item.active and 'medium' or 'regular', size = fs(15.5),
+                local room = right - rx - px(39) - (fancy and px(5) or 0)
+                c:text(rx + px(39) + lean, cy, item.title or '', {font = item.active and 'medium' or 'regular', size = fs(16),
                     color = col_title, op = dim, max_w = room, narrow = 0.95, valign = 'mixed'})
                 if ra < 1 then c:pop_t(); c:pop_a() end
             end
@@ -682,8 +842,9 @@ function Menu.draw(ctx)
     draw_rows(P.ink, P.mute, P.ink, true)
     local sel_item = f.view[f.sel]
     if sel_item and selectable(sel_item) then
-        local by = ly + (bar_row - 1 - top) * rowH
-        -- the bar wipes in from the left when the frame opens, and blinks (inverts) when an item is activated
+        local by = ly + (bar_row - 1 - top) * rowH + px(2)
+        local barH = rowH-px(4)
+        -- the bar wipes in from the left when the frame opens, with a fine inset rule on activation
         local bw = rw * (fancy and U.ease.out_cubic(U.seg(age, 0.1, 0.42)) or 1)
         local pa = 0
         if fancy and pulse.uid == f.uid then
@@ -691,23 +852,24 @@ function Menu.draw(ctx)
             if pa > 0 then ctx.A.keep_alive() end
             pa = pa * pa
         end
-        local on_bar = U.mix(P.paper, P.ink, pa)
+        local on_bar = P.paper
         if bw > 0.5 then
-            if o.shadows then c:rect(rx + px(4), by + px(4), bw, rowH, P.ink, 0.22) end
-            c:rect(rx, by, bw, rowH, U.mix(P.ink, P.paper, pa), 1)
-            if pa > 0.02 then c:frame(rx, by, bw, rowH, line * 2, P.ink, min(1, pa * 2)) end
-            c:clip_push(rx, by, bw, rowH)
-            draw_rows(on_bar, U.mix(P.paper, P.ink, max(0.25, pa)), on_bar, false)
+            if o.shadows then c:rect(rx+px(3),by+px(3),bw,barH,P.ink,0.23) end
+            c:rect(rx, by, bw, barH, U.mix(P.ink, P.paper, 0.1*pa), 1)
+            if pa > 0.02 then c:frame(rx+line*2,by+line*2,max(1,bw-line*4),barH-line*4,line,P.paper,pa) end
+            c:clip_push(rx, by, bw, barH)
+            draw_rows(on_bar, U.mix(P.paper, P.ink, 0.08), on_bar, false)
             c:clip_pop()
-            local mcy = by + rowH / 2
-            c:poly({rx + px(9), mcy - px(5), rx + px(9), mcy + px(5), rx + px(16), mcy}, on_bar, 1)
+            local mcy = by+barH/2
+            c:rect(rx-px(5),by,px(2),barH,P.ink,1)
+            c:poly({rx-px(17),mcy-px(7),rx-px(8),mcy,rx-px(17),mcy+px(7)},P.ink,1)
         end
     end
     c:clip_pop()
 
     -- scrollbar
     if #f.view > rows then
-        local sx = gx + panelW - px(13)
+        local sx = gx + panelW - px(10)
         local th = body_h - px(12)
         c:rect(sx, ly + px(6), line * 2, th, P.ink, 0.2)
         local thumb_h = max(px(24), th * rows / #f.view)
@@ -716,13 +878,13 @@ function Menu.draw(ctx)
     end
 
     -- footer
-    local fy = py + panelH - foot_h
+    local fy = py + panelH - foot_h + px(4)
     c:rect(gx + px(14), fy, panelW - px(28), line, P.ink, 0.3)
     local fcy = fy + foot_h / 2 + px(1)
     local fx = gx + px(18)
-    fx = fx + chip(ctx, fx, fcy, 'ENTER', 'SELECT')
-    fx = fx + chip(ctx, fx, fcy, 'ESC', depth > 1 and 'BACK' or 'CLOSE')
-    if f.def.search ~= false and o.menu_type_to_search and fx < gx + panelW - px(150) then
+    if n_sel>0 then fx = fx + chip(ctx, fx, fcy, 'ENTER', 'SELECT') end
+    if fx < gx+panelW-px(113) then fx = fx + chip(ctx, fx, fcy, 'ESC', f.query~='' and 'CLEAR' or (depth > 1 and 'BACK' or 'CLOSE')) end
+    if f.query=='' and f.def.search ~= false and o.menu_type_to_search and fx < gx + panelW - px(150) then
         chip(ctx, fx, fcy, 'TYPE', 'SEARCH')
     end
 
@@ -731,13 +893,14 @@ function Menu.draw(ctx)
     c:clip_pop()
 
     if descW > 0 then
-        c:clip_push(cx0, cy0, cw, gh)
+        c:clip_push(cx0, cy0, cw+px(6), gh+px(6))
+        if summary>0 then status(ctx,gx+panelW+gap,py,descW,summary,content_a*e) end
         local ia = 1                       -- the text fades up again whenever the selection moves to another row
         if fancy then
             if f.info_sel ~= f.sel then f.info_sel, f.info_t0 = f.sel, ctx.now end
             ia = 0.3 + 0.7 * ctx.A.prog(f.info_t0, 0.18)
         end
-        draw_info(ctx, info_cmds, gx + panelW + gap, py, descW, info_h, content_a * (0.25 + 0.75 * e) * ia,
+        draw_info(ctx, info_cmds, gx + panelW + gap, py+offset, descW, info_h, content_a * (0.25 + 0.75 * e) * ia,
             (1 - e) * px(28) * f.dir)
         c:clip_pop()
     end

@@ -1,30 +1,17 @@
 -- nier/lib/theme.lua - colour palettes. 'day' is the warm-beige look with dark taupe ink; 'night' is the inverse.
 local T = {}
 
+-- Pale Signal. Low-chroma linen and carbon. Red marks position or a limit.
 local palettes = {
     day = {
-        paper = 'dcd8c0',   -- panel surface
-        paper2 = 'd1cdb7',  -- recessed / alternate surface
-        paper3 = 'bab5a1',  -- mid tone (hard shadows, disabled fills)
-        ink = '454138',     -- text, rules, selection bars
-        ink2 = '5c5849',    -- softer ink
-        mute = '857f6e',    -- secondary text
-        veil = '211f1a',    -- scrim behind menus (dark warm brown; the UI panels sit on top of it)
-        accent = 'c4563f',  -- alerts, close hover
-        ok = '4f8446',      -- positive state
-        warn = 'b8923a',    -- search match, cache
+        paper = 'e4e0cd', paper2 = 'cbc7b5', paper3 = 'b7b2a1',
+        ink = '383832', ink2 = '515149', mute = '676659', veil = '1c201f',
+        accent = 'a5442c', ok = '526455', warn = '926136',
     },
     night = {
-        paper = '3d3a31',
-        paper2 = '35322a',
-        paper3 = '2a2822',
-        ink = 'dcd8c0',
-        ink2 = 'c9c5ae',
-        mute = '9b957f',
-        veil = '0b0a08',
-        accent = 'e0735a',
-        ok = '7fae6f',
-        warn = 'd1a94a',
+        paper = '2b2c29', paper2 = '454640', paper3 = '55564e',
+        ink = 'e2deca', ink2 = 'cbc6b4', mute = 'b4af9f', veil = '101212',
+        accent = 'ff9874', ok = 'a9c1ad', warn = 'edb88d',
     },
 }
 

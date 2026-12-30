@@ -89,6 +89,20 @@ function F.fit(key, str, fs, max_w, spacing)
     return head .. ell, F.width(key, head .. ell, fs, spacing)
 end
 
+-- Show the insertion point at the end of long, potentially multilingual queries.
+function F.query(str, fs, max_w)
+    local w = F.width('medium',str,fs)
+    if w <= max_w then return str end
+    local ell = '\226\128\166'
+    local room = max_w - F.width('medium',ell,fs)
+    local factor = fs * F.em_per_fs('medium') / 1000
+    for cp, pos, len in U.utf8(str) do
+        w = w - (adv.medium[cp] or fallback_advance(cp))*factor
+        if w <= room then return ell .. str:sub(pos + len) end
+    end
+    return ell
+end
+
 -- Vertical offset (in fs units, usually a small negative number) to ADD to the y of a centre-aligned
 -- (\an4/\an5/\an6) text line so the capital letters (mode 'cap'), lower-case body ('x') or a mix ('mixed')
 -- look optically centred on y.

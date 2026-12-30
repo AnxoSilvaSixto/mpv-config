@@ -8,6 +8,14 @@ local D = {}
 
 local opts
 local defs = {}
+local Library = require('lib/library')
+defs.diagnostics = function()
+    if opts.playback_details then return require('lib/diagnostics')() end
+    return {title='Playback details',items={{title='Enable in Interface',submenu='interface'}}}
+end
+defs.continue = function()
+    return {id='continue',title='Continue Watching',empty='No unfinished videos',build=Library.rows}
+end
 
 function D.init(o)
     opts = o
@@ -128,7 +136,7 @@ local function track_items(kind, prop, can_be_off)
             if active then any_active = true end
             items[#items + 1] = {
                 id = kind .. ':' .. t.id, title = track_name(t), hint = track_hint(t), active = active,
-                key_label = 'Info', details = track_details(t),
+                track_id = t.id, details = track_details(t),
                 action = function() mp.set_property_native(prop, tr.id) end,
             }
         end
@@ -163,7 +171,7 @@ defs.subtitles2 = function()
                 local active = t.selected and t['main-selection'] == 1
                 if active then any = true end
                 items[#items + 1] = {id = 'sub2:' .. t.id, title = track_name(t), hint = track_hint(t), active = active,
-                    details = track_details(t), action = function() mp.set_property_native('secondary-sid', tr.id) end}
+                    track_id = t.id, details = track_details(t), action = function() mp.set_property_native('secondary-sid', tr.id) end}
             end
         end
         table.insert(items, 1, {id = 'sub2:off', title = 'Off', active = not any,
@@ -192,9 +200,14 @@ defs.chapters = function()
         local cur = mp.get_property_number('chapter', -1)
         local hours = (S.dur or 0) >= 3600
         for i, ch in ipairs(S.chapters) do
+            local finish = S.chapters[i+1] and S.chapters[i+1].time or S.dur
+            local details = {}
+            if finish and finish>ch.time then
+                details = {{'End',U.time(finish,hours)},{'Duration',U.time(finish-ch.time)}}
+            end
             items[#items + 1] = {
-                id = 'ch:' .. i, title = (ch.title and ch.title ~= '') and ch.title or ('Chapter ' .. i),
-                hint = U.time(ch.time, hours), active = (cur == i - 1), key_label = 'Time',
+                id = 'ch:' .. i, number = i, title = (ch.title and ch.title ~= '') and ch.title or ('Chapter ' .. i),
+                hint = U.time(ch.time, hours), active = (cur == i - 1), key_label = 'Start', details=details, span={ch.time,finish},
                 action = function() mp.set_property_number('chapter', i - 1) end,
             }
         end
@@ -313,7 +326,7 @@ end
 defs.browse = function() return Browser.def('media') end
 defs['browse-subtitle'] = function() return Browser.def('subtitle') end
 
--- Interface: live switches for the look of this UI. Not saved - script-opts/nier.conf is the permanent place. -------------
+-- Interface: live switches for the look of this UI. Saving is optional. -------------
 
 D.on_setting = function() end      -- main.lua installs the real handler (palette rebuild etc.)
 
@@ -330,16 +343,30 @@ defs.interface = function()
             items[#items + 1] = {title = title, active = on, hint = on and 'ON' or 'OFF', description = desc, keep_open = true,
                 action = function() D.on_setting(key, not on) end}
         end
+        items[#items+1]={separator=true,title='Playback'}
+        if require('lib/clearance').available then
+            toggle('Subtitle clearance','subtitle_clearance','Lift plain subtitles above the controls while they are visible. Styled ASS and image subtitles keep their placement.')
+        end
+        toggle('Live playback details','playback_details','Sample player properties while Diagnostics is open.')
+        toggle('Protect subtitles','avoid_subtitles','Lift the controls and episode cards during subtitle cues.')
+        if not opts.private_mode then
+            toggle('Remember interface choices','remember_choices','Store appearance and UI choices locally.')
+            toggle('Continue Watching','continue_watching','Keep up to 20 local video paths and positions. Turning this off clears the list only.')
+            if opts.continue_watching then
+                toggle('History previews','history_previews','Read a preview of the selected video while browsing the list.')
+                items[#items+1]={title='Continue Watching list',submenu='continue'}
+            end
+        end
         items[#items + 1] = {separator = true, title = 'Theme'}
-        choice('Day', 'theme', 'day', 'Beige paper with dark ink.')
-        choice('Night', 'theme', 'night', 'Dark paper with light ink.')
+        choice('Day', 'theme', 'day', 'Warm paper with charcoal lettering.')
+        choice('Night', 'theme', 'night', 'Charcoal with warm ivory lettering.')
         items[#items + 1] = {separator = true, title = 'Effects'}
         toggle('Scanlines', 'scanlines', 'Fine horizontal lines on panels.')
         toggle('Grid', 'grid', 'Faint grid on panels and behind menus.')
         toggle('Hard shadows', 'shadows', 'Offset shadows under panels.')
         toggle('Animation', 'animation', 'Springs, fades and the menu unfold.')
-        toggle('Flourish', 'flourish', 'Extra motion: ink wipes on buttons, press ripples, letter-by-letter text, flash rings.')
-        toggle('Ambient motion', 'ambient_motion', 'Radar ring, scan line and blinking lights on the standby screen.')
+        toggle('Flourish', 'flourish', 'Animate buttons, selection marks and lettering.')
+        toggle('Ambient motion', 'ambient_motion', 'Orbiting marker on standby and blinking light when paused.')
         return items
     end}
 end
@@ -352,9 +379,9 @@ local ABOUT = {
     audio = 'The audio tracks of this file.',
     chapters = 'The chapters of this file.',
     browse = 'Look through your folders and open a video.',
-    ['audio-device'] = 'Where the sound goes.',
-    keybinds = 'Every shortcut, with search. ENTER runs the selected one.',
-    interface = 'Theme and effects. Changes last until mpv closes.',
+    ['audio-device'] = 'Choose the device that plays the audio.',
+    keybinds = 'Search shortcuts by key or action. Press Enter to run one.',
+    interface = 'Theme, subtitle clearance and optional local settings.',
 }
 
 -- Native menu targets: a `script-message-to nier menu <id>` entry in input.conf's `#!` lines opens the matching
@@ -395,7 +422,7 @@ end
 
 -- "key command #! Menu > Submenu > Title"; a leading "#" in place of the key means "no key".
 local function parse_menu(text)
-    local root = {title = 'Menu', entries = {}, index = {}}
+    local root = {title = 'System', entries = {}, index = {}}
     local found = 0
     for line in (text .. '\n'):gmatch('([^\n]*)\n') do
         line = line:gsub('\r$', '')
@@ -508,6 +535,22 @@ defs.main = function()
         end
     end
     if not def then def = {title = 'Menu', items = builtin_items()} end
+    if opts.continue_watching then
+        table.insert(def.items,1,{title='Continue Watching',submenu='continue',description='Unfinished local videos'})
+    end
+    -- Keep input.conf order, titles and actions intact, including custom entries.
+    local symbols = {
+        subtitles='subtitles', audio='audio', chapters='chapters', playlist='playlist',
+        video='video', browse='folder', speed='speed', ['audio-device']='volume',
+        keybinds='keys', interface='sliders', ['audio tracks']='audio',
+        ['video tracks']='video', ['open file']='folder', diagnostics='scope',
+        continue='playlist',
+    }
+    for _,it in ipairs(def.items) do
+        if not it.separator and not it.icon then
+            it.icon = symbols[it.submenu] or symbols[(it.title or ''):lower()]
+        end
+    end
     def.id = 'main'
     def.focus = 'first'
     return def

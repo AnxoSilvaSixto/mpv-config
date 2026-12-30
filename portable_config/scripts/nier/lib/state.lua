@@ -109,8 +109,18 @@ function S.init(on_notify)
     prop('ontop', 'bool', function(v) S.ontop = v == true; notify('window') end)
     prop('volume', 'number', function(v) S.vol = v or 0; notify('volume') end)
     prop('volume-max', 'number', function(v) S.vol_max = v or 100 end)
+    prop('sub-visibility', 'bool', function(v) S.sub_hidden = v == false; notify('tracks') end)
     prop('mute', 'bool', function(v) S.mute = v == true; notify('volume') end)
     prop('speed', 'number', function(v) S.speed = v or 1; notify('speed') end)
+    -- Leave authored positions alone. Track text cues and reserve a band for bitmap tracks.
+    for _,prefix in ipairs({'','secondary-'}) do
+        local slot=prefix
+        prop(slot..'sub-visibility','bool',function(v) S[slot..'visible']=v; notify('size') end)
+        prop(slot..'sub-text','string',function(v)
+            local on=v~=nil and v~=''
+            if S[slot..'cue']~=on then S[slot..'cue']=on; notify('size') end
+        end)
+    end
     prop('track-list', 'native', function(v)
         S.tracks = type(v) == 'table' and v or {}
         refresh_tracks(); notify('tracks')
@@ -146,6 +156,15 @@ function S.init(on_notify)
     prop('ab-loop-a', 'number', function(v) S.ab_a = v; notify('loop') end)
     prop('ab-loop-b', 'number', function(v) S.ab_b = v; notify('loop') end)
     prop('shuffle', 'bool', function(v) S.shuffle = v == true; notify('loop') end)
+end
+
+function S.subtitle_space()
+    local function needs(tr,slot)
+        if not tr or S[slot..'visible']==false then return false end
+        local codec=(tr.codec or ''):lower()
+        return S[slot..'cue'] or codec:find('pgs') or codec:find('dvd') or codec:find('dvb')
+    end
+    return needs(S.sub,'') or needs(S.sub2,'secondary-')
 end
 
 function S.has_cmd(name) return S.command_list[name] == true end

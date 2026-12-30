@@ -9,6 +9,7 @@
 [CmdletBinding()]
 param(
     [switch]$FailOnLfsPointer,
+    [switch]$RequireRuntime,
     [int]$StartupTimeoutSeconds = 15
 )
 
@@ -278,18 +279,21 @@ if (Test-Path $hdrToysDir) {
 
 # Startup smoke test (temp cache/log, never touches repo state)
 if (-not (Test-Path $Mpv)) {
-    Warn 'mpv.exe not found; startup smoke test skipped'
+    if ($RequireRuntime) { Fail 'Missing mpv.exe. Startup coverage is required.' }
+    else { Warn 'mpv.exe missing. Startup test skipped.' }
 } else {
     try {
         if (Test-Path $TempLog) { Remove-Item $TempLog -Force }
         $args = @(
             "--config-dir=$ConfigDir",
+            '--script-opts-append=changerefresh-auto=no', '--script-opts-append=nier-private_mode=yes',
             '--idle=once', '--keep-open=no', '--force-window=no', '--no-terminal',
             "--log-file=$TempLog",
             "--gpu-shader-cache-dir=$(Join-Path $env:TEMP 'mpv-audit-shaders')",
             "--watch-later-dir=$(Join-Path $env:TEMP 'mpv-audit-watch-later')"
         )
-        $process = Start-Process -FilePath $Mpv -ArgumentList $args -PassThru -WindowStyle Hidden
+        $quoted = ($args | ForEach-Object { '"' + $_ + '"' }) -join ' '
+        $process = Start-Process -FilePath $Mpv -ArgumentList $quoted -PassThru -WindowStyle Hidden
         $timedOut = -not $process.WaitForExit($StartupTimeoutSeconds * 1000)
         if ($timedOut) {
             if (-not $process.HasExited) { $process.Kill() }
@@ -305,7 +309,8 @@ if (-not (Test-Path $Mpv)) {
             } elseif ($timedOut) {
                 Fail "mpv startup did not complete within $StartupTimeoutSeconds seconds"
             } else {
-                Pass 'mpv idle startup completed within bounded timeout'
+                if (!$scriptsLoaded -or $process.ExitCode -ne 0) { Fail 'mpv exited before successful startup' }
+                else { Pass 'mpv idle startup completed within bounded timeout' }
             }
             # Only [e]/[fatal] severity records count - not verbose flag text.
             $bad = @($log -split "`r?`n" | Where-Object {

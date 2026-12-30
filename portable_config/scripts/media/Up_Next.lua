@@ -185,9 +185,15 @@ mp.register_script_message("toggle-state", function(val)
 end)
 
 -- nier publishes its bottom panel's visibility frame by frame while it animates; follow it on those same frames.
-mp.observe_property("user-data/nier-hud", "native", function()
-    if state.is_visible then paint_card() end
-end)
+local function redraw_card()
+    if state.is_visible then
+        paint_card()
+        local hover=check_mouse_hover()
+        if hover~=state.hover then state.hover=hover; paint_card() end
+    end
+end
+mp.observe_property("user-data/nier-hud", "native", redraw_card)
+mp.observe_property("user-data/nier-reserve", "native", redraw_card)
 
 mp.add_periodic_timer(0.1, on_tick)
 

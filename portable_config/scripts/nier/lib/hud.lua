@@ -6,6 +6,7 @@ local Act = require('lib/actions')
 local S = require('lib/state')
 local Fx = require('lib/fx')
 
+local Signal = require('lib/signal')
 local H = {}
 
 local floor, max, abs = math.floor, math.max, math.abs
@@ -29,33 +30,19 @@ local function hover_of(ctx, id)
 end
 H.hover_of = hover_of
 
--- Flat beige panel: hard offset shadow, faint grid, double hairline frame, corner studs.
-function H.panel(ctx, x, y, w, h, o)
-    o = o or {}
-    local c, P, px = ctx.c, ctx.P, ctx.px
-    local line = ctx.line
-    if ctx.o.shadows and o.shadow ~= false then
-        c:rect(x + px(4), y + px(4), w, h, P.ink, 0.2)
+-- Single sheets with a restrained paper grain. Keep the edges quiet around long labels.
+function H.panel(ctx,x,y,w,h,o)
+    o=o or {}
+    local c,P,px=ctx.c,ctx.P,ctx.px
+    if ctx.o.shadows and o.shadow~=false then
+        c:rect(x+px(4),y+px(4),w,h,P.veil,0.36)
     end
-    c:rect(x, y, w, h, o.fill or P.paper, o.opacity or ctx.o.panel_opacity)
-    if ctx.o.grid and o.grid ~= false then
-        c:clip_push(x, y, w, h)
-        c:grid(x, y, w, h, px(12), line, P.ink, ctx.o.grid_opacity)
-        c:clip_pop()
+    c:rect(x,y,w,h,o.fill or P.paper,o.opacity or ctx.o.panel_opacity)
+    if ctx.o.grid and o.grid~=false then
+        c:grid(x,y,w,h,math.max(4,px(9)),1,P.ink,ctx.o.grid_opacity*0.43)
     end
-    if ctx.o.scanlines then
-        c:clip_push(x, y, w, h)
-        c:scan(x, y, w, h, max(2, px(3)), max(1, line), P.ink, 0.05)
-        c:clip_pop()
-    end
-    c:frame(x, y, w, h, line, P.ink, 0.9)
-    local inset = px(4)
-    if w > px(30) and h > px(20) then c:frame(x + inset, y + inset, w - 2 * inset, h - 2 * inset, line, P.ink, 0.22) end
-    local st = px(5)
-    c:rect(x - line, y - line, st, st, P.ink, 1)
-    c:rect(x + w - st + line, y - line, st, st, P.ink, 1)
-    c:rect(x - line, y + h - st + line, st, st, P.ink, 1)
-    c:rect(x + w - st + line, y + h - st + line, st, st, P.ink, 1)
+    if ctx.o.scanlines then c:scan(x,y,w,h,max(2,px(3)),1,P.ink,0.042) end
+    c:frame(x,y,w,h,1,P.ink,0.22)
 end
 
 -- Recessed surface (timeline track, meter segments). It is a tint over the panel, not a colour of its own: an opaque
@@ -93,7 +80,7 @@ end
 -- Button plate: hard shadow, ink that wipes in from the left while the pointer is over it, a press sink, lock-on
 -- brackets and a tap ripple. Returns a state table for H.tone (what sits on the plate) and H.plate_end.
 -- o = {fill = always inked, enabled, color = ink colour (default P.ink), shadow = false, brackets = false}
--- With flourish=no the plate is the plain v1 one: it fades to ink and nothing else moves.
+-- With flourish=no the background and icon switch at the same instant.
 function H.plate(ctx, id, x, y, w, h, o)
     o = o or {}
     local c, P, px, A = ctx.c, ctx.P, ctx.px, ctx.A
@@ -110,7 +97,7 @@ function H.plate(ctx, id, x, y, w, h, o)
         st.inkw = inkw
         if enabled then st.sink = A.smooth('p:' .. id, (ctx.press_id == id and ctx.hover_id == id) and 1 or 0, 40) end
     else
-        st.inv = max(enabled and hov or 0, o.fill and 1 or 0)
+        st.inv = (o.fill or (enabled and hov>=0.5)) and 1 or 0
     end
     -- the shadow stays put while the plate sinks into it
     if ctx.o.shadows and enabled and hov > 0.01 and o.shadow ~= false then
@@ -175,7 +162,8 @@ function H.button(ctx, id, x, y, size, icon, o)
     local c, px = ctx.c, ctx.px
     local enabled = o.enabled ~= false
     x, y = floor(x + 0.5), floor(y + 0.5)
-    local st = H.plate(ctx, id, x, y, size, size, {fill = o.fill, enabled = enabled})
+    local w = o.width or size
+    local st = H.plate(ctx, id, x, y, w, size, {fill = o.fill, enabled = enabled})
     local ex = o.extra
     if st.fancy and enabled then
         -- the icon plays a short motion of its own when the pointer arrives (icons.lua)
@@ -185,21 +173,20 @@ function H.button(ctx, id, x, y, size, icon, o)
     end
     H.tone(ctx, st, function(col)
         Icons.draw(c, icon, x + size / 2, y + size / 2, size * (o.icon_scale or 0.54), col, enabled and 1 or 0.3, ex)
-        if o.active then c:rect(floor(x + (size - px(8)) / 2 + 0.5), y + size - px(5), px(8), ctx.line * 2, col, 1) end
+        if o.code then
+            c:text(x+size-px(1),y+size/2,o.code,{font='semibold',size=ctx.fs(11.5),sp=ctx.scale,
+                color=col,max_w=w-size-px(3)})
+        elseif o.active then c:rect(floor(x + (size - px(8)) / 2 + 0.5), y + size - px(5), px(8), ctx.line * 2, col, 1) end
     end)
     H.plate_end(ctx, st)
     if enabled then
-        c:hit(x, y, size, size, id, {on_click = o.on_click, on_wheel = o.on_wheel, label = o.label})
-        if st.k > 0.5 and o.label then ctx.tip = {id = id, text = o.label, x = x + size / 2, y = y} end
+        c:hit(x, y, w, size, id, {on_click = o.on_click, on_wheel = o.on_wheel, label = o.label})
+        if st.k > 0.5 and o.label then ctx.tip = {id = id, text = o.label, x = x + w / 2, y = y} end
     end
 end
 
 local function fmt_chapter_at(t)
-    local title
-    for _, ch in ipairs(S.chapters) do
-        if ch.time <= t + 0.001 then title = ch.title else break end
-    end
-    return title
+    return Signal.chapter(S,t)
 end
 H.chapter_at = fmt_chapter_at
 
@@ -208,123 +195,145 @@ H.chapter_at = fmt_chapter_at
 function H.layout(ctx)
     local px, W, Hh = ctx.px, ctx.W, ctx.H
     local L = {}
-    L.m = px(16)
-    L.pad = px(14)
-    L.bottom = {x = L.m, w = W - 2 * L.m, h = px(94)}
+    L.m = px(20)
+    L.pad = px(12)
+    L.bottom = {x = L.m, w = W - 2 * L.m, h = px(82)}
     L.bottom.y = Hh - L.m - L.bottom.h
     L.top = {x = L.m, y = L.m, w = W - 2 * L.m, h = px(46)}
-    L.bs = px(38)
+    -- The drawing and hit tests both use L.bottom. Freeze the offset during dragging.
+    local lift=0
+    if ctx.o.avoid_subtitles and S.subtitle_space() then
+        lift=math.min(Hh*0.25,math.max(Hh*0.16,px(138)))
+    end
+    if ctx.scrub.active or ctx.press_id then lift=H.last_lift or lift end
+    lift=math.max(0,math.min(math.floor(lift),L.bottom.y-L.top.y-L.top.h-L.m))
+    H.last_lift=lift
+    L.bottom.y=L.bottom.y-lift
+    L.lifted=lift>0
+    -- Share the reserved lower band in the 1080-unit coordinate space of media cards.
+    local extra=0
+    if ctx.o.avoid_subtitles and Hh>0 then
+        -- The normal card baseline is 920. Leave a gap even at a high UI scale.
+        local top=(Hh-L.m-L.bottom.h-px(16))*1080/Hh
+        extra=math.max(0,920-top)*ctx.vis_bottom
+    end
+    L.reserve=Hh>0 and math.min(360,math.floor(1080*lift/Hh+extra+0.5)) or 0
+    L.bs = px(35)
     return L
 end
 
--- Top bar --------------------------------------------------------------------------------------------
-
+-- Top bar: size the file plate to its contents. Leave the picture between the two islands untouched.
 local function window_buttons_visible(ctx)
     local mode = ctx.o.window_buttons
     if mode == 'never' then return false end
-    if mode == 'always' then return true end
-    return (not S.fullscreen) and (mp.get_property_native('border') == false)
+    return mode == 'always' or (not S.fullscreen and mp.get_property_native('border') == false)
 end
 
-local tb = {title = nil, t0 = 0, shown = false}     -- the title types itself in; see H.top_bar
-
-function H.top_bar(ctx, L)
-    local c, P, px, fs = ctx.c, ctx.P, ctx.px, ctx.fs
-    local vis = ctx.vis_top
-    if vis <= 0.01 then tb.shown = false; return end
-    if not tb.shown then tb.shown, tb.t0 = true, ctx.now end
-    local fancy = ctx.o.flourish
+local tb = {title = nil, t0 = 0, shown = false}
+function H.top_bar(ctx,L)
+    local c,P,px,fs = ctx.c,ctx.P,ctx.px,ctx.fs
+    local vis,t = ctx.vis_top,L.top
+    if vis <= 0.01 then tb.shown=false; return end
+    if not tb.shown then tb.shown,tb.t0=true,ctx.now end
+    local fancy, line = ctx.o.flourish,ctx.line
     c:push_a(vis)
-    c:push_t(0, -(1 - vis) * px(26))
-    local t = L.top
-    H.panel(ctx, t.x, t.y, t.w, t.h)
-    c:hit(t.x, t.y, t.w, t.h, 'top', {window_drag = true})
-
-    -- status block (playing / paused): the icon morphs between the two shapes, and the block blinks to paper for a
-    -- moment when the state flips
-    local bh = t.h
-    local paused = S.pause or S.idle
-    local flash = 0
-    local pm = Fx.get('pause')
-    if fancy and pm then
-        flash = 1 - ctx.A.prog(pm.t, 0.45)
-        flash = flash * flash
+    c:push_t(0,-(1-vis)*px(17))
+    local right = t.x+t.w
+    local bs = px(36)
+    local win = window_buttons_visible(ctx)
+    local clock = ctx.o.clock and not S.idle and t.w>px(460)
+    local clock_fs,clock_sp = fs(14),ctx.scale*1.1
+    local clock_w = clock and Font.width('medium','00:00',clock_fs,clock_sp)+px(31) or 0
+    local controls = clock_w + (win and bs*3 or 0)
+    if controls > 0 then
+        H.panel(ctx,right-controls,t.y,controls,bs)
+        c:hit(right-controls,t.y,controls,bs,'top:window',{window_drag=true})
     end
-    c:rect(t.x, t.y, bh, bh, U.mix(P.ink, P.paper, flash), 1)
-    local icol = U.mix(P.paper, P.ink, flash)
-    if S.idle then
-        Icons.draw(c, 'diamond', t.x + bh / 2, t.y + bh / 2, bh * 0.26, icol, 1)
-    else
-        local target = paused and 1 or 0
-        Icons.draw(c, 'morph', t.x + bh / 2, t.y + bh / 2, bh * 0.42, icol, 1, {p = fancy and ctx.A.smooth('pp:top', target, 18) or target})
-    end
-
-    -- right cluster: window buttons, clock, counter
-    local right = t.x + t.w
-    if window_buttons_visible(ctx) then
-        local bs = bh
+    if win then
         local items = {
-            {'win:close', 'close', Act.close, 'CLOSE', true},
-            {'win:max', S.maximized and 'restore' or 'max', Act.maximize, S.maximized and 'RESTORE' or 'MAXIMISE'},
-            {'win:min', 'min', Act.minimize, 'MINIMISE'},
+            {'win:close','close',Act.close,'CLOSE',true},
+            {'win:max',S.maximized and 'restore' or 'max',Act.maximize,S.maximized and 'RESTORE' or 'MAXIMISE'},
+            {'win:min','min',Act.minimize,'MINIMISE'},
         }
-        for _, it in ipairs(items) do
-            right = right - bs
-            local id = it[1]
-            local st = H.plate(ctx, id, right, t.y, bs, bs, {color = it[5] and P.accent or P.ink, shadow = false, brackets = false})
+        for _,it in ipairs(items) do
+            right = right-bs
+            local id=it[1]
+            local st=H.plate(ctx,id,right,t.y,bs,bs,{color=it[5] and P.accent or P.ink,shadow=false,brackets=false})
             local ex
             if st.fancy then
-                ex = {k = st.k}
-                if st.age and st.age < 1.2 then ex.age = st.age; ctx.A.keep_alive() end
+                ex={k=st.k}
+                if st.age and st.age<1.2 then ex.age=st.age; ctx.A.keep_alive() end
             end
-            H.tone(ctx, st, function(col) Icons.draw(c, it[2], right + bs / 2, t.y + bs / 2, bs * 0.46, col, 1, ex) end)
-            H.plate_end(ctx, st)
-            c:hit(right, t.y, bs, bs, id, {on_click = it[3]})
-            if st.k > 0.5 then ctx.tip = {id = id, text = it[4], x = right + bs / 2, y = t.y + bs, below = true} end
-        end
-        c:rect(right - px(1), t.y + px(10), ctx.line, bh - px(20), P.ink, 0.35)
-        right = right - px(14)
-    else
-        right = right - px(14)
-    end
-
-    local small = fs(14)
-    local sp = px(1.2)
-    if ctx.o.clock then
-        local clock = os.date('%H:%M')
-        local w = Font.width('medium', clock, small, sp)
-        c:text(right, t.y + bh / 2, clock, {font = 'medium', size = small, color = P.ink2, an = 6, sp = sp})
-        right = right - w - px(18)
-    end
-    if S.pl_count > 1 then
-        local cnt = string.format('%02d / %02d', S.pl_pos + 1, S.pl_count)
-        local w = Font.width('medium', cnt, small, sp)
-        c:text(right, t.y + bh / 2, cnt, {font = 'medium', size = small, color = P.ink, an = 6, sp = sp})
-        right = right - w - px(18)
-    end
-
-    -- title (+ current chapter)
-    local tx = t.x + bh + px(16)
-    local maxw = right - tx
-    local title = S.idle and 'STANDBY' or (S.title ~= '' and S.title or 'UNTITLED')
-    local ch = (not S.idle) and fmt_chapter_at(S.pos or 0) or nil
-    -- the title types itself in when it changes and whenever the bar appears
-    local ops
-    if fancy then
-        if title ~= tb.title then tb.title, tb.t0 = title, ctx.now end
-        local len = U.utf8_len(title)
-        local typed = ctx.A.age(tb.t0) * max(55, len / 0.6)     -- characters per second; a long name takes no longer than 0.6 s
-        if typed < len + 1 then
-            ctx.A.keep_alive()
-            ops = function(i) return U.seg(typed, i - 1, i) end
+            H.tone(ctx,st,function(col) Icons.draw(c,it[2],right+bs/2,t.y+bs/2,bs*0.46,col,1,ex) end)
+            H.plate_end(ctx,st)
+            c:hit(right,t.y,bs,bs,id,{on_click=it[3]})
+            if st.k>0.5 then ctx.tip={id=id,text=it[4],x=right+bs/2,y=t.y+bs,below=true} end
         end
     end
-    local tprops = {font = 'medium', size = fs(18), color = P.ink, sp = px(0.4), max_w = maxw, ops = ops}
-    if ch and ch ~= '' and maxw > px(200) then
-        c:text(tx, t.y + bh / 2 - px(8), title, tprops)
-        c:text(tx, t.y + bh / 2 + px(11), string.upper(ch), {font = 'regular', size = fs(12), color = P.mute, sp = px(1.6), max_w = maxw})
-    else
-        c:text(tx, t.y + bh / 2, title, tprops)
+    if clock then
+        if win then c:rect(right,t.y+px(8),line,bs-px(16),P.ink,0.35) end
+        c:text(right-clock_w/2,t.y+bs/2,os.date('%H:%M'),{font='medium',size=clock_fs,color=P.ink,sp=clock_sp,an=5})
+        right=right-clock_w
+    end
+
+    if not S.idle then
+        local title = S.title~='' and S.title or 'Untitled'
+        local ch,idx = fmt_chapter_at(S.pos or 0)
+        local marker, sub = '', ''
+        if idx>0 and ctx.W>px(425) then
+            marker=string.format('CH. %02d',idx)
+            if ch~='' then sub=ch end
+        end
+        if S.pl_count>1 then
+            local file=string.format('%02d / %02d',S.pl_pos+1,S.pl_count)
+            marker=marker~='' and (file..'    '..marker) or file
+        end
+        local has_sub = marker~=''
+        local h = has_sub and px(51) or px(40)
+        local tx = t.x+h+px(16)
+        local ts,cs = fs(17.5),fs(12.5)
+        local tsp,csp = ctx.scale*0.33,ctx.scale*0.42
+        local code_fs, code_sp=fs(11.25),ctx.scale*1.28
+        local code_w=Font.width('semibold',marker,code_fs,code_sp)
+        local sub_w=code_w+(sub~='' and px(20)+Font.width('medium',sub,cs,csp) or 0)
+        local width=max(Font.width('medium',title,ts,tsp),sub_w,px(120))
+        local mw=math.min(right-tx-px(44),t.w*0.62)
+        width=math.min(width,mw)
+        if width > px(14) then
+            local tw = floor(tx+width+px(20)-t.x+0.5)
+            H.panel(ctx,t.x,t.y,tw,h)
+            c:hit(t.x,t.y,tw,h,'top',{window_drag=true})
+            local id='top:archive'
+            local hov = hover_of(ctx,id)
+            c:rect(t.x,t.y,h,h,P.ink,1)
+            Signal.seal(c,t.x+h/2,t.y+h/2,h*(0.318+0.046*hov),P.paper,1)
+            c:rect(t.x+h+px(3),t.y,line,h,P.ink,0.62)
+            local target = #S.chapters>0 and 'chapters' or (S.pl_count>1 and 'playlist' or 'main')
+            c:hit(t.x,t.y,h,h,id,{on_click=function() ctx_menu(target) end})
+            if hov>0.5 then ctx.tip={id=id,text=target=='main' and 'MENU' or string.upper(target),x=t.x+h/2,y=t.y+h,below=true} end
+            local ops
+            if fancy then
+                if title~=tb.title then tb.title,tb.t0=title,ctx.now end
+                local len=U.utf8_len(title)
+                local typed=ctx.A.age(tb.t0)*max(85,len/0.4)
+                if typed<len+1 then
+                    ctx.A.keep_alive()
+                    ops=function(i) return U.seg(typed,i-1,i) end
+                end
+            end
+            c:text(tx,t.y+(has_sub and px(16.5) or h/2),title,
+                {font='medium',size=ts,sp=tsp,color=P.ink,max_w=width+1,valign='mixed',ops=ops})
+            if has_sub then
+                local cy=t.y+px(36)
+                c:text(tx,cy,marker,{font='semibold',size=code_fs,sp=code_sp,color=P.ink2,max_w=width+1})
+                if sub~='' and width-code_w>px(33) then
+                    local mid=tx+code_w+px(10)
+                    c:diamond(mid,cy,px(2.4),P.accent,1)
+                    c:text(mid+px(10),cy,sub,{font='medium',size=cs,sp=csp,color=P.ink2,
+                        valign='mixed',max_w=width-code_w-px(20)+1})
+                end
+            end
+        end
     end
     c:pop_t()
     c:pop_a()
@@ -373,8 +382,8 @@ function H.timeline(ctx, L, x, cy, w, gap0, gap1)
     local pos = holding and scrub.t or (S.pos or 0)
     if has_dur then pos = U.clamp(pos, 0, dur) end
     local line = ctx.line
-    local lab_fs, lab_sp = fs(16.5), px(0.8)
-    local sample = (dur >= 3600) and '0:00:00' or '00:00'
+    local lab_fs, lab_sp = fs(15.5), ctx.scale*0.7
+    local sample = U.time(math.max(dur,S.pos or 0), dur>=3600)
     local lw = Font.width('medium', sample, lab_fs, lab_sp) + px(2)
     local rw = Font.width('medium', '-' .. sample, lab_fs, lab_sp) + px(2)
 
@@ -390,10 +399,11 @@ function H.timeline(ctx, L, x, cy, w, gap0, gap1)
     if tw < px(40) then return x0, x1 end
     local fancy = ctx.o.flourish
     local tl_hov = hover_of(ctx, 'tl')
-    local th = px(8) + (fancy and px(3) * tl_hov or 0)         -- the track thickens while the pointer is over it
+    local th = max(3,px(5)) + (fancy and px(3) * tl_hov or 0)         -- the track thickens while the pointer is over it
     local ty = floor(cy - th / 2 - px(2))
     -- track
-    H.recess(ctx, x0, ty, tw, th)
+    c:rect(x0,ty,tw,th,P.ink,0.22)
+    c:rect(x0,ty+floor(th/2),tw,line,P.ink,0.30)
     -- hatch for cached ranges beyond the playhead
     if has_dur and ctx.o.timeline_cache then
         local fx = x0 + tw * (pos / dur)
@@ -409,23 +419,28 @@ function H.timeline(ctx, L, x, cy, w, gap0, gap1)
     if fx > x0 then c:rect(x0, ty, fx - x0, th, P.ink, 1) end
     -- chapter notches in the track and diamonds above it
     if has_dur and ctx.o.timeline_chapters then
+        local last_mark=x0-px(9)
         for _, ch in ipairs(S.chapters) do
             if ch.time > 0.5 and ch.time < dur - 0.5 then
                 local cx = floor(x0 + tw * (ch.time / dur))       -- notch and diamond share the playhead's centre
-                c:rect(cx - line, ty, line * 2, th, P.paper, 1)
-                c:diamond(cx, ty - px(8), px(3.5), (ch.time <= pos) and P.ink or P.mute, 1)
+                if cx-last_mark>=px(8) and abs(cx-fx)>px(9) then
+                    last_mark=cx
+                    c:rect(cx-line,ty,line*2,th,P.paper,1)
+                    c:diamond(cx,ty-px(6),px(3.35),P.ink,1)
+                    if ch.time>pos then c:diamond(cx,ty-px(6),max(1,px(1.7)),P.paper,1) end
+                end
             end
         end
     end
-    c:frame(x0, ty, tw, th, line, P.ink, 0.95)
+    for _,at in ipairs({x0,x1}) do c:rect(at,ty-px(3),line,th+px(6),P.ink,0.94) end
     -- ruler
     if has_dur and ctx.o.timeline_ticks then
         local major, minor = tick_plan(dur, tw, px)
         local step_px = minor / dur * tw
         if step_px >= px(4) then
             local every = max(1, floor(major / minor + 0.5))
-            local ty0 = ty + th + px(4)
-            c:ticks(x0, ty0, tw, step_px, px(3), line, P.ink, 0.55, 1, every, px(7), gap0, gap1)
+            local ty0 = ty + th + px(3)
+            c:ticks(x0, ty0, tw, step_px, px(2), line, P.ink, 0.49, 1, every, px(5), gap0, gap1)
             -- the ticks near the pointer grow towards it, like a magnifier sliding along the ruler: only the part
             -- below the normal tick is added, so the rest of the ruler stays one cached batch
             local pmx = ctx.mx
@@ -438,7 +453,7 @@ function H.timeline(ctx, L, x, cy, w, gap0, gap1)
                     local more = px(6) * f * f * tl_hov
                     local tx = floor(x0 + i * step_px + 0.5)
                     if more > 0.5 and not (gap0 and tx >= gap0 and tx <= gap1) then
-                        c:rect(tx, ty0 + ((i % every == 0) and px(7) or px(3)), line, more, P.ink, 0.55)
+                        c:rect(tx, ty0 + ((i % every == 0) and px(5) or px(2)), line, more, P.ink, 0.55)
                     end
                 end
             end
@@ -449,16 +464,22 @@ function H.timeline(ctx, L, x, cy, w, gap0, gap1)
     local over = ctx.hover_id == 'tl' or scrub.active
     if has_dur and over and mx then
         local gx = U.clamp(mx, x0, x1)
-        c:dashes(floor(gx), ty - px(16), th + px(34), line, px(3), px(3), P.ink, 0.55, true)
-        ctx.tl_hover = {x = gx, t = U.clamp((gx - x0) / tw, 0, 1) * dur, top = ty - px(18)}
+        if abs(gx-fx)>px(10) then
+            c:rect(floor(gx),ty-px(9),line,th+px(19),P.accent,1)
+            c:diamond(gx,ty-px(11),px(3.5),P.accent,1)
+        end
+        ctx.tl_hover = {x = gx, t = U.clamp((gx - x0) / tw, 0, 1) * dur, top = cy - px(22)}
     end
     -- playhead
     if has_dur then
         local drag = fancy and ctx.A.smooth('tl:drag', scrub.active and 1 or 0, 30) or 0
-        local hw = 2 * (floor(px(9) / 2 + 0.5) + tl_hov * line + drag * 2 * line)     -- the handle swells while it is dragged
-        c:rect(floor(fx) - line, ty - px(11), line * 2, th + px(26), P.ink, 1)
-        c:rect(floor(fx) - hw / 2, ty - px(20), hw, hw, P.ink, 1)
-        c:rect(floor(fx) - hw / 2 + line * 2, ty - px(20) + line * 2, hw - line * 4, hw - line * 4, P.paper, 1)
+        local r = px(8) + line*tl_hov + px(2)*drag
+        local cx, yy = floor(fx), ty + th/2
+        c:rect(cx,ty-px(9),line,th+px(18),P.ink,0.9)
+        c:diamond(cx,yy,r+line*2,P.paper,1)
+        c:diamond(cx,yy,r,P.ink,1)
+        c:diamond(cx,yy,r*0.62,P.paper,1)
+        c:diamond(cx,yy,r*0.44,P.accent,1)
     end
 
     -- a click on the timeline sends a diamond ping out from the clicked point
@@ -475,7 +496,7 @@ function H.timeline(ctx, L, x, cy, w, gap0, gap1)
         return U.clamp((px_x - x0) / tw, 0, 1) * dur
     end
     if has_dur and S.seekable ~= false then
-        c:hit(x0 - px(8), cy - px(18), tw + px(16), px(38), 'tl', {
+        c:hit(x0 - px(8), cy - px(18), tw + px(16), px(34), 'tl', {
             on_down = function(mx_) scrub.active = true; scrub.t = t_at(mx_); H.drag_seek(scrub) end,
             on_drag = function(mx_) if scrub.active then scrub.t = t_at(mx_); H.drag_seek(scrub) end end,
             on_up = function(mx_)
@@ -513,10 +534,60 @@ local function simple(name, icon, id, label, click, cond, extra_fn, active_fn, w
     end
 end
 
-simple('menu', 'menu', 'btn:menu', 'MENU', function() ctx_menu('main') end)
-simple('subtitles', 'subtitles', 'btn:subtitles', 'SUBTITLES', function() ctx_menu('subtitles') end,
-    function() return S.n_sub and S.n_sub > 0 end, nil, function() return S.sub ~= nil end)
-simple('audio', 'audio', 'btn:audio', 'AUDIO', function() ctx_menu('audio') end, function() return S.n_audio and S.n_audio > 1 end)
+-- Label the main entry. Compact mode collapses it back to its icon.
+CONTROLS.menu = function(ctx,L)
+    local px,c,P=ctx.px,ctx.c,ctx.P
+    local h,id = L.bs,'btn:menu'
+    local full = ctx.W>px(930) and ctx.o.font_scale<1.4
+    local w = full and px(96) or h
+    return {w=w,draw=function(x,cy)
+        local y = floor(cy-h/2+0.5)
+        c:rect(x,y,w,h,P.ink,0.115)
+        local st=H.plate(ctx,id,x,y,w,h)
+        H.tone(ctx,st,function(col)
+            Icons.draw(c,'menu',x+h/2,cy,px(17),col,1)
+            if full then c:text(x+h,cy,'MENU',{size=ctx.fs(13),font='semibold',sp=ctx.scale*1.65,color=col,max_w=w-h-px(6)}) end
+        end)
+        H.plate_end(ctx,st)
+        c:hit(x,y,w,h,id,{on_click=function() ctx_menu('main') end})
+    end}
+end
+-- Reserve steady columns for the language so a change of track never moves
+-- neighbouring controls. Missing language tags fall back to the track number.
+local languages = {
+    eng='EN',spa='ES',jpn='JA',kor='KO',chi='ZH',zho='ZH',deu='DE',ger='DE',
+    fra='FR',fre='FR',ita='IT',por='PT',cat='CA',glg='GL',eus='EU',baq='EU',
+    rus='RU',ara='AR',tur='TR',pol='PL',dut='NL',nld='NL',hin='HI',swe='SV',
+    dan='DA',nor='NO',fin='FI',tha='TH',vie='VI',ukr='UK',ind='ID',
+    ces='CS',cze='CS',ell='EL',gre='EL',hun='HU',heb='HE',ron='RO',rum='RO',
+    bul='BG',hrv='HR',srp='SR',slv='SL',
+}
+local function lang_code(track)
+    local s=track and track.lang and track.lang:lower():match('^(%a+)')
+    if s and #s==2 then return s:upper() end
+    return languages[s]
+end
+local function track_control(name,key)
+    CONTROLS[name]=function(ctx,L)
+        local sub=key=='sub'
+        if (S['n_'..key] or 0)<(sub and 1 or 2) then return nil end
+        local track=S[key]
+        local enabled=track and (not sub or not S.sub_hidden)
+        local code
+        if ctx.W>=ctx.px(1010) and ctx.o.font_scale<=1.2 then
+            if enabled then code=lang_code(track) or string.format('%02d',track.id) else code='OFF' end
+        end
+        local w=L.bs+(code and ctx.px(38) or 0)
+        return {w=w,draw=function(x,cy)
+            H.button(ctx,'btn:'..name,x,cy-L.bs/2,L.bs,name,{
+                width=w,code=code,active=sub and enabled,label=sub and 'SUBTITLES' or 'AUDIO',
+                on_click=function() ctx_menu(name) end,
+            })
+        end}
+    end
+end
+track_control('subtitles','sub')
+track_control('audio','audio')
 simple('video', 'video', 'btn:video', 'VIDEO', function() ctx_menu('video') end, function() return S.n_video and S.n_video > 1 end)
 simple('chapters', 'chapters', 'btn:chapters', 'CHAPTERS', function() ctx_menu('chapters') end, function() return #S.chapters > 0 end)
 simple('playlist', 'playlist', 'btn:playlist', 'PLAYLIST', function() ctx_menu('playlist') end, function() return S.pl_count > 1 end)
@@ -545,7 +616,7 @@ skip_control('prev', 'prev', Act.can_prev, Act.prev)
 skip_control('next', 'next', Act.can_next, Act.next)
 
 CONTROLS.play = function(ctx, L)
-    local size = ctx.px(46)
+    local size = ctx.px(40)
     return {w = size, draw = function(x, cy)
         -- the icon is the action on offer (play while paused, pause while playing) and morphs between the two
         local target = (S.pause or S.eof or S.idle) and 0 or 1
@@ -559,8 +630,8 @@ end
 CONTROLS.speed = function(ctx, L)
     local px, fs, P, c = ctx.px, ctx.fs, ctx.P, ctx.c
     local txt = speed_text()
-    local f, sp = fs(16), px(0.6)
-    local w = Font.width('medium', '0.00\195\151', f, sp) + px(26)
+    local f, sp = fs(14.5), ctx.scale*0.6
+    local w = Font.width('medium', (#txt>6 and txt or '0.00\195\151'), f, sp) + px(26)
     return {w = w, draw = function(x, cy)
         local id = 'btn:speed'
         local h = L.bs
@@ -584,7 +655,15 @@ end
 
 CONTROLS.volume = function(ctx, L)
     local px, P, c = ctx.px, ctx.P, ctx.c
-    local n, bw, gap = H.segments({10, 20, 25, 50}, 15, 12), px(7), px(3)
+    if ctx.W < px(760) then
+        return {w=L.bs,draw=function(x,cy)
+            H.button(ctx,'btn:mute',x,cy-L.bs/2,L.bs,'volume',{
+                label=S.mute and 'UNMUTE' or ('VOLUME  '..floor(S.vol+0.5)..'%'), on_click=Act.mute,
+                extra={level=2,muted=S.mute or S.vol<=0},
+                on_wheel=function(dir) Act.volume_by(-dir*ctx.o.volume_step) end})
+        end}
+    end
+    local n,bw,gap=H.segments({10,20,25,50},15,12),px(5.5),px(2.5)
     local sw = n * bw + (n - 1) * gap
     local w = L.bs + px(6) + sw
     return {w = w, draw = function(x, cy)
@@ -600,7 +679,7 @@ CONTROLS.volume = function(ctx, L)
         local target = (S.mute and 0 or S.vol / vmax) * n
         local filled = fancy and ctx.A.smooth('vol:fill', target, 20) or target     -- the meter fills and drains smoothly
         local hov = hover_of(ctx, 'vol')
-        local bh = px(18)
+        local bh = px(13)
         for i = 1, n do
             local bx = sx + (i - 1) * (bw + gap)
             local frac = U.clamp(filled - (i - 1), 0, 1)
@@ -612,13 +691,13 @@ CONTROLS.volume = function(ctx, L)
                 if d < reach then lift = (1 - d / reach) ^ 2 * px(7) * hov end
             end
             local by, bhh = floor(cy - bh / 2 + 0.5) - lift / 2, bh + lift
-            H.recess(ctx, bx, by, bw, bhh)
+            c:rect(bx,by,bw,bhh,P.ink,0.19)
             if fancy then
                 H.level(ctx, bx, by, bw, bhh, frac, red)
             elseif frac >= 0.5 then
                 c:rect(bx, by, bw, bhh, red < 0.5 and P.accent or P.ink, 1)
             end
-            c:frame(bx, by, bw, bhh, ctx.line, P.ink, 0.6 + 0.3 * hov)
+            if (i-1)<100/vmax*n and i>=100/vmax*n then c:rect(bx,by+bhh+px(3),bw,ctx.line,P.ink,0.68) end
         end
         local function vol_at(mx_) return U.clamp((mx_ - sx) / sw, 0, 1) * vmax end
         c:hit(sx - px(4), cy - bh, sw + px(8), bh * 2, 'vol', {
@@ -626,10 +705,10 @@ CONTROLS.volume = function(ctx, L)
             on_drag = function(mx_) Act.volume_set(vol_at(mx_)) end,
             on_wheel = function(dir) Act.volume_by(-dir * ctx.o.volume_step) end,
         })
-        c:text(sx + sw + px(10), cy, string.format('%03d', floor(S.vol + 0.5)), {
-            font = 'medium', size = ctx.fs(13), color = P.ink2, sp = px(1), an = 4,
-        })
-    end, w_extra = px(44)}
+        local txt = S.mute and 'OFF' or string.format('%d%%', floor(S.vol + 0.5))
+        c:text(sx+sw+px(10),cy,txt,{font='medium',size=ctx.fs(13.5),
+            color=(S.vol>100 or S.mute) and P.accent or P.ink2,sp=ctx.scale*0.35,max_w=px(43)})
+    end,w_extra=px(56)}
 end
 
 ctx_menu = function(name)
@@ -645,7 +724,7 @@ local function build_progress(ctx)
     if target ~= casc.target then
         casc.v0, casc.target, casc.t0 = casc.v, target, ctx.now
     end
-    casc.v = casc.v0 + (target - casc.v0) * ctx.A.prog(casc.t0, 0.45)
+    casc.v = casc.v0 + (target - casc.v0) * ctx.A.prog(casc.t0, 0.28)
     return casc.v
 end
 
@@ -653,7 +732,13 @@ end
 local function arrange(ctx, L, x, w)
     local items, play = {}, nil
     local fixed, spaces = 0, 0
-    for _, name in ipairs(ctx.control_names) do
+    local controls=ctx.control_names
+    -- At phone widths the menu still gives access to all the hidden controls.
+    if ctx.W < ctx.px(605) and #controls>6 then
+        controls=ctx.W>=ctx.px(390) and {'menu','space','prev','play','next','space','volume','fullscreen'}
+            or {'menu','space','play','space','fullscreen'}
+    end
+    for _, name in ipairs(controls) do
         if name == 'gap' then
             items[#items + 1] = {gap = true, w = ctx.px(10)}
             fixed = fixed + ctx.px(10)
@@ -663,6 +748,7 @@ local function arrange(ctx, L, x, w)
         elseif CONTROLS[name] then
             local it = CONTROLS[name](ctx, L)
             if it then
+                it.name = name
                 it.w = it.w + (it.w_extra or 0)
                 items[#items + 1] = it
                 if name == 'play' then play = it end
@@ -739,11 +825,35 @@ function H.bottom_panel(ctx, L)
     H.panel(ctx, b.x, b.y, b.w, b.h)
     c:hit(b.x, b.y, b.w, b.h, 'bottom', {})
     local ix, iw = b.x + L.pad + px(6), b.w - 2 * (L.pad + px(6))
-    local row1 = b.y + L.pad + px(14)
-    local row2 = b.y + b.h - L.pad - px(20)
-    -- the play button is the tallest control: ticks above it would stand on it and touch its corner marks
+    local row1 = b.y + px(20)
+    local row2 = b.y + b.h - px(27)
     local row, play = arrange(ctx, L, ix, iw)
-    H.timeline(ctx, L, ix, row1, iw, play and play.x - px(8), play and play.x + play.w + px(8))
+    H.timeline(ctx, L, ix, row1, iw)
+    local ink = ctx.P.ink
+    c:rect(b.x,b.y,px(4),b.h,ink,0.98)
+    c:rect(b.x+px(7),b.y,ctx.line,b.h,ink,0.8)
+    -- Left and right repeat signs frame only the default three-button transport.
+    for i,it in ipairs(row) do
+        if it==play and i>1 and row[i+1] and row[i-1].name=='prev' and row[i+1].name=='next' then
+            local a1,a2=row[i-1].x-px(12),row[i+1].x+row[i+1].w+px(12)
+            local left,right=row[i-2],row[i+2]
+            for _,side in ipairs({row[i-1],row[i+1]}) do
+                if side.fits then
+                    c:rect(side.x,floor(row2-L.bs/2+0.5),side.w,L.bs,ink,0.095)
+                end
+            end
+            local room=math.min(a1-(left and left.x+left.w or ix), (right and right.x or ix+iw)-a2)
+            if room>px(34) then
+                local len=math.min(room-px(25),px(55))
+                for _,d in ipairs({-1,1}) do
+                    local at=d<0 and a1 or a2
+                    Signal.endbar(c,at,row2,-d,ctx.scale,ink,0.74)
+                    c:rect(d<0 and at-len-px(9) or at+px(9),row2,len,ctx.line,ink,0.45)
+                    c:diamond(at+(len+px(9))*d,row2,px(2.5),ink,0.8)
+                end
+            end
+        end
+    end
     H.controls(ctx, row, row2)
     ctx.bottom_top = b.y
     c:pop_t()
@@ -755,7 +865,7 @@ function H.progress_line(ctx, L)
     local c, P, px = ctx.c, ctx.P, ctx.px
     local a = ctx.prog_vis
     if a <= 0.01 or not S.dur or S.dur <= 0 then return end
-    local h = px(3)
+    local h = max(2,px(2))
     local y = ctx.H - h
     c:push_a(a)
     c:rect(0, y, ctx.W, h, P.paper, 0.55)

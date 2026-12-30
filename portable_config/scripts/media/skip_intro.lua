@@ -81,15 +81,15 @@ local function paint_canvas(ass_text)
 end
 
 -- A card in nier's look (plate.lua). It rides nier's bottom panel animation (user-data/nier-hud, 0..1):
--- above the Up Next slot while the panel is up, near the bottom edge while it is hidden, staying above Up Next
--- whenever that card is showing.
+-- just above the panel while it is up, near the bottom edge while it is hidden, and above Up Next whenever
+-- that card is showing.
 local function skip_y1()
-    local v = plate.hud_vis()
-    local hidden_y = plate.low_y1
+    local y = plate.card_y(plate.skip_y1, plate.low_y1)
     if plate.next_height then
-        hidden_y = plate.card_y(plate.next_y1, plate.low_y1) - plate.next_height - plate.skip_gap
+        local top = plate.card_y(plate.next_y1, plate.low_y1) - plate.next_height
+        y = math.min(y, top - plate.skip_gap)
     end
-    return hidden_y + (plate.skip_y1 - hidden_y) * v
+    return y
 end
 
 local function clear_card()
@@ -232,11 +232,13 @@ mp.register_script_message("toggle-state", function(val)
 end)
 
 -- nier publishes its bottom panel's visibility frame by frame while it animates; follow it on those same frames.
-mp.observe_property("user-data/nier-hud", "native", function()
+local function redraw_skip()
     if not state.visible or state.is_skipping then return end
     state.y1 = skip_y1()
     draw_button(state.active_label, math.ceil(state.remaining_seconds), check_mouse_hover())
-end)
+end
+mp.observe_property("user-data/nier-hud", "native", redraw_skip)
+mp.observe_property("user-data/nier-reserve", "native", redraw_skip)
 
 mp.add_periodic_timer(0.1, on_tick)
 

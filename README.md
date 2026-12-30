@@ -25,13 +25,11 @@ The default interface is the NieR:Automata-style UI in `portable_config/scripts/
 
 ## Update
 
-Double-click `updater.bat`, or:
+Close mpv and run `updater.bat`. The updater stages the v3 build, hdr-toys, thumbfast and anime-build changes. It reapplies local transforms and runs startup and playlist checks before replacing any managed files. A checked-out file with unreviewed Git changes or a local edit to a previously installed update can stop promotion. Review the named file and preserve any edits before retrying.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\mpv\portable_config\tools\Update-MpvEnvironment.ps1
-```
+Changes are backed up under `portable_config/cache/update-rollback/<id>/`. Each snapshot contains the previous managed set, its updater metadata when present and `manifest.json` with before and after hashes. The updater verifies startup again and saves version state last. It restores completed replacements on failure. The update log records the snapshot location. Snapshots can include large binaries. Retain the last working set when archiving older backups.
 
-Updates mpv (x86_64-v3), hdr-toys, thumbfast, anime-build scripts. Never touches `mpv.conf`, `input.conf`, or `script-opts/`. Local patches are re-applied by the updater. Rollback: only `mpv.exe` is backed up, as `portable_config\cache\mpv.previous.exe` (close mpv and copy it over `mpv.exe`). Restore tracked files with `git checkout -- <path>` and leave `tools/update-state.json` alone (deleting an entry makes the next run overwrite your restore). Older `mpv.exe` builds are not in git: reinstall a release by hand.
+If recovery is interrupted, close mpv and review the log and manifest before retrying. In a separate copy, restore the changed paths from the matching snapshot, including `tools/update-state.json` under `portable_config`. Files absent from the before map were new in the update. Move those aside only if they still match the after hashes. Check all restored hashes and rerun the tests. Keep personal settings and watch history separate from recovery.
 
 Optional logon task:
 
@@ -43,12 +41,21 @@ Re-running updates the task in place. If Windows denies the update because the e
 
 ## Check
 
+Run from the root of a portable test copy with both v3 executables present. The synthetic checks disable refresh switching, private UI state and resume saves. Recovery checks use temporary copies and simulated launch failures.
+
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\mpv\portable_config\tools\Audit-MpvEnvironment.ps1
-C:\mpv\mpv.com --version
+powershell -NoProfile -File .\portable_config\tools\Audit-MpvEnvironment.ps1 -RequireRuntime -FailOnLfsPointer
+powershell -NoProfile -File .\portable_config\tools\Test-MpvPlayback.ps1
+powershell -NoProfile -File .\portable_config\tools\Test-MpvRecovery.ps1
 ```
 
-`Alt+h` drops hdr-toys shaders for native tone-mapping comparison. Full clip/bench suite lives separately in `mpv-config-tests` (run `run-all.ps1` next to this repo).
+## Playback controls
+
+- `Alt+H` compares the HDR shader chain with native tone mapping on PQ or HLG material. `Alt+C` compares clean scaling while keeping HDR conversion. Repeat the shortcut to restore the saved settings. Switching files clears the comparison.
+- `Alt+Q` changes scaling. Under **Diagnostics > Quality**, adjust debanding strength or grain separately, or recall the original preset. `Alt+D` toggles debanding. `Alt+N` and `Alt+Shift+N` enable and disable denoising.
+- Right-click or press `MENU` and open **Diagnostics > Live playback details** for the selected shaders, reported GPU passes, timing and drop counters.
+- **Diagnostics > Timing** exposes the experimental rate matrix and the video sync switch. The trial starts off. Automatic matching remains enabled in `script-opts/changerefresh.conf`. Use `--script-opts-append=changerefresh-auto=no` for a fixed-rate trial. `F10` matches the video and `Ctrl+F10` requests restoration after automatic matching.
+- Trial integer requests are 120 Hz for 23.976, 29.97, 30, 59.94, 60 and 120 fps, 144 Hz for 24 fps, 75 Hz for 25 fps and 100 Hz for 50 fps. Check the measured rate on your monitor. If an abnormal exit leaves a different rate, select 165 Hz in Windows **Settings > System > Display > Advanced display**.
 
 ## Sources
 

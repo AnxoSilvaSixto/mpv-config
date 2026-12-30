@@ -18,6 +18,8 @@ local Guard = require('lib/guard')
 local give_back
 Guard.install(function() give_back() end)
 
+local Library = require('lib/library')
+Library.init(o)
 local U = require('lib/util')
 local Theme = require('lib/theme')
 local Font = require('lib/font')
@@ -33,6 +35,7 @@ local Data = require('lib/menus_data')
 local Toast = require('lib/toast')
 local Thumbs = require('lib/thumbs')
 local Fx = require('lib/fx')
+local Clearance = require('lib/clearance')
 
 local floor, ceil, max, min = math.floor, math.ceil, math.max, math.min
 
@@ -176,18 +179,21 @@ end
 
 -- Visibility ---------------------------------------------------------------------------------------------------
 
+local standby_row=1
 local function targets(now)
     local menu = Menu.is_open()
+    -- Let the open list have the stage, including over audio and idle screens.
+    if menu then return 0, 0 end
     local recent = now < ui.act_until
     local hover = I.hover ~= nil
     local pressing = I.press ~= nil or ui.scrub.active
     local wanted
     if S.idle then
-        wanted = recent or hover or menu or o.hud_always
+        wanted = recent or hover or o.hud_always
         local top = (o.top_bar ~= 'never') and (wanted or o.top_bar == 'always')
         return top and 1 or 0, 0
     end
-    wanted = o.hud_always or menu or pressing or recent or hover
+    wanted = o.hud_always or pressing or recent or hover
         or (o.hud_show_on_pause and S.pause) or S.audio_only
     local bottom = wanted and 1 or 0
     local top
@@ -200,7 +206,8 @@ end
 local function compute_scale()
     local base = S.fullscreen and o.scale_fullscreen or o.scale
     local fit = U.clamp(min(S.w / 1180, S.h / 640), 0.62, 1)
-    return base * fit * (o.dpi_aware and S.dpi or 1)
+    -- Keep room for the transport and menu when a high-DPI window is narrowed.
+    return min(base * fit * (o.dpi_aware and S.dpi or 1), max(0.5, S.w / 640), max(0.45, S.h / 375))
 end
 
 -- One frame ----------------------------------------------------------------------------------------------------------
@@ -221,6 +228,7 @@ local function build_frame()
     A.begin(now, max(refresh(), frame_interval()))
 
     if S.w < 2 or S.h < 2 then
+        Clearance.release()
         clear_overlay()
         Thumbs.update(nil)
         I.set_hits({})
@@ -237,28 +245,17 @@ local function build_frame()
     local c = G.new(W, H)
     wake_d = nil
 
-    -- a theme change cross-fades the palette instead of switching it
-    local Pnow = P
-    if ui.theme_from then
-        local p = o.flourish and A.prog(ui.theme_t0, 0.45) or 1
-        if p >= 1 then
-            ui.theme_from = nil
-        else
-            Pnow = {}
-            for _, k in ipairs(Theme.keys) do Pnow[k] = U.mix(ui.theme_from[k], P[k], p) end
-        end
-    end
-
-    ui.shown_P = Pnow
+    -- Swap ink and paper together. Cross-fading inverse palettes loses contrast.
     local ctx = {
         c = c, now = now, W = W, H = H, scale = scale, px = px, fs = fs, line = max(1, floor(scale + 0.5)),
-        P = Pnow, o = o, A = A,
+        P = P, o = o, A = A,
         wake = function(d) if not wake_d or d < wake_d then wake_d = d end end,     -- "draw again in d seconds"
         t_bottom = t_bottom,
         press_id = I.press and I.press.hit and I.press.hit.id or nil,
         hover_id = I.hover and I.hover.id or nil,
         mx = S.mouse_in and S.mx or nil, my = S.my,
         idle = S.idle and o.idle_screen,
+        modal = Menu.is_open(), standby_row = standby_row,
         vis_top = shown('vis_top', t_top),
         vis_bottom = shown('vis_bottom', t_bottom),
         scrub = ui.scrub,
@@ -269,15 +266,20 @@ local function build_frame()
     ctx.prog_vis = (o.progress_line and not S.idle and not Menu.is_open()) and (1 - min(1, ctx.vis_bottom * 1.6)) or 0
 
     local L = HUD.layout(ctx)
+    if ui.reserve ~= L.reserve then
+        ui.reserve = L.reserve
+        mp.set_property_number('user-data/nier-reserve', L.reserve)
+    end
+    Clearance.update(ctx,L)
     Ov.idle(ctx)
     HUD.progress_line(ctx, L)
     HUD.top_bar(ctx, L)
     HUD.bottom_panel(ctx, L)
-    Ov.pause_tag(ctx)
+    if not ctx.modal then Ov.pause_tag(ctx) end
     Ov.pause_flash(ctx)
     Ov.buffering(ctx)
-    Ov.timeline_tip(ctx)
-    Ov.tooltip(ctx)
+    if ctx.modal then Thumbs.update(nil) else Ov.timeline_tip(ctx) end
+    if not ctx.modal then Ov.tooltip(ctx) end
     if o.toasts then Toast.draw(ctx) end
     Menu.warm_up(ctx)
     Menu.draw(ctx)
@@ -288,7 +290,8 @@ local function build_frame()
     cost = cost * 0.8 + took * 0.2
     hold_beat(took, sent)
     ui.bars = ctx.vis_bottom > 0.01 or ctx.vis_top > 0.01
-    ui.live = ui.bars or ctx.prog_vis > 0.01
+    ui.status = ctx.playback_status
+    ui.live = ui.bars or ui.status or ctx.prog_vis > 0.01
     ui.hud_on = ctx.vis_bottom > 0.5
     -- Published every frame it moves so the media cards ride the panel's own fade/slide, timing and animation speed.
     if ctx.vis_bottom ~= ui.hud_vis then
@@ -309,7 +312,7 @@ local function build_frame()
     else
         local d
         if now < ui.act_until then d = ui.act_until - now + 0.02 end
-        if ui.live and o.clock and ctx.vis_top > 0.01 then
+        if o.clock and ((ui.live and ctx.vis_top > 0.01) or ctx.idle) then
             local minute = 60 - (os.time() % 60) + 0.05
             if not d or minute < d then d = minute end
         end
@@ -327,6 +330,8 @@ render = function()
     if ok then return end
     Guard.fail('render', err)
     pcall(clear_overlay)
+    pcall(Clearance.release)
+    pcall(Library.hide)
     pcall(I.set_hits, {})
     if not Guard.tripped() then request_render(0.5) end
 end
@@ -340,6 +345,7 @@ local upper = string.upper
 local function time_key()
     local pos, dur = S.pos, S.dur
     local x = dur > 0 and floor(S.w * pos / dur) or 0
+    if ui.status and not ui.bars then return U.time(pos)..' '..(HUD.chapter_at(pos) or '') end
     if not ui.bars then return x end
     return x .. ' ' .. U.time(pos) .. ' ' .. U.time(max(0, dur - pos)) .. ' ' .. (HUD.chapter_at(pos) or '')
 end
@@ -349,12 +355,20 @@ local function ready() return S.path ~= nil and mp.get_time() - ui.file_loaded_a
 
 local function on_notify(kind)
     local now = mp.get_time()
+    if kind=='idle' then
+        standby_row=1
+        I.standby(S.idle and o.idle_screen)
+    end
     if kind == 'mouse' then
         local moved = S.mx ~= ui.px or S.my ~= ui.py
         ui.px, ui.py = S.mx, S.my
         local changed = I.on_mouse_move()
         if S.mouse_in then
-            if moved then poke() end
+            if moved then
+                poke()
+                if I.hover and I.hover.id=='idle:interface' then standby_row=2
+                elseif I.hover and I.hover.id=='idle:browse' then standby_row=1 end
+            end
         else
             ui.act_until = min(ui.act_until, now + 0.35)
         end
@@ -443,13 +457,24 @@ Data.init(o)
 Thumbs.init(o, function() request_render(0) end)
 Menu.init(Data, o, function() request_render(0) end)
 HUD.open_menu = function(name) Menu.show(name) end
+Ov.open_menu = HUD.open_menu
 
 S.init(on_notify)
+Clearance.init(function() request_render(0) end)
 I.init({
     right_click = o.right_click,
     menu_key = o.menu_key,
     on_right_click = function() Menu.toggle('main') end,
     on_menu_key = function() Menu.toggle('main') end,
+    standby = function(activate)
+        if not S.idle or Menu.is_open() then return end
+        if activate then
+            Menu.show(standby_row==1 and 'browse' or 'interface')
+        else
+            standby_row=3-standby_row
+            request_render(0)
+        end
+    end,
     request_render = function() request_render(0) end,
 })
 
@@ -488,7 +513,7 @@ local function style_osd()
     set('osd-margin-y', 80)
     if mp.get_property('osd-border-style') ~= nil then set('osd-border-style', 'opaque-box') end   -- newer mpv only
 end
--- live changes from the Interface menu (nothing is written to disk)
+-- Settings persist only when requested in Interface.
 local base_anim = o.animation > 0 and o.animation or 1
 Data.on_setting = function(key, value)
     if key == 'animation' then
@@ -497,8 +522,8 @@ Data.on_setting = function(key, value)
     else
         o[key] = value
     end
+    Library.setting(key)
     if key == 'theme' then
-        ui.theme_from, ui.theme_t0 = ui.shown_P or P, mp.get_time()      -- fade from what is on screen right now
         P = Theme.palette(o.theme, Opts.parse_pairs(o.colors))
         if o.osd_style then style_osd() end
     end
@@ -523,7 +548,10 @@ give_back = function()
         local ok, err = pcall(fn, ...)
         if not ok then mp.msg.warn('nier: clean-up step failed: ' .. tostring(err)) end
     end
+    try(Clearance.release)
     try(Menu.close)
+    try(Library.hide)
+    try(mp.set_property_number, 'user-data/nier-reserve', 0)
     try(I.release_all)
     try(Thumbs.update, nil)
     try(clear_overlay)

@@ -353,6 +353,37 @@ function Icons.diamond(c, cx, cy, s, col, op)
     c:diamond(cx, cy, s / 2, col, op)
 end
 
+-- Solid pixels on a shared baseline with the other small menu icons.
+function Icons.keys(c, cx, cy, s, col, op)
+    local t=R1(s/14)
+    local k=R1(s/5)
+    local x,y=R(cx-2.5*k),R(cy-1.6*k)
+    c:frame(x,y,5*k,3*k+t,t,col,op)
+    for i=0,3 do c:rect(x+R(k*0.76)+i*k,y+k,R1(k*0.55),t,col,op) end
+    c:rect(x+k,y+2*k,k*3,t,col,op)
+end
+
+function Icons.sliders(c, cx, cy, s, col, op)
+    local w,t,d=R1(s*0.85),R1(s/14),R1(s*0.29)
+    for i=-1,1 do
+        local y=R(cy+i*d)
+        local x=R(cx+w*(i==0 and 0.21 or -0.21))
+        c:rect(R(cx-w/2),y,w,t,col,op)
+        local l=R1(d*0.36)
+        c:rect(x-t,y-l,t*2,2*l+t,col,op)
+    end
+end
+
+function Icons.scope(c, cx, cy, s, col, op)
+    local t,k=R1(s/14),R1(s*0.18)
+    local base=R(cy+s*0.32)
+    c:rect(R(cx-s*0.44),base,R1(s*0.88),t,col,op)
+    for i,v in ipairs({0.36,0.65,0.48,0.78}) do
+        local h=R1(s*v)
+        c:rect(R(cx+(i-2.5)*k)-t,base-h,t*2,h-t,col,op)
+    end
+end
+
 function Icons.info(c, cx, cy, s, col, op)
     local w, h, bw = fit(s * 0.72, cx), fit(s * 0.72, cy), fit(max(2, stroke(s)), cx)
     local x, y = cx - bw / 2, cy - h / 2

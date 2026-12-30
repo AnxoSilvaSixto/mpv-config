@@ -8,6 +8,11 @@
     Needs 7-Zip for the mpv step only. Without it, mpv step skips.
 #>
 
+[CmdletBinding()]
+param([switch]$PrepareTestRuntime)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Update-Transaction.ps1')
+
 # ===== User setting =====
 
 # mpv build repo. Only other value understood: 'shinchiro/mpv-winbuild-cmake'.
@@ -23,7 +28,7 @@ if (-not (Test-Path (Join-Path $MpvRoot 'portable_config'))) {
 $ToolsDir    = Join-Path $ConfigDir 'tools'
 $StateFile   = Join-Path $ToolsDir 'update-state.json'         # remembers what version/commit is currently installed
 $LogFile     = Join-Path $ToolsDir 'update-log.txt'
-$WorkDir     = Join-Path $env:TEMP 'mpv-autoupdate'            # scratch space, cleaned up after each run
+$WorkDir     = Join-Path ([IO.Path]::GetTempPath()) ('mpv-stage-' + [guid]::NewGuid().ToString('N'))
 
 $HdrToysRepo   = 'natural-harmonia-gropius/hdr-toys'
 $ThumbfastRepo = 'po5/thumbfast'
@@ -32,7 +37,7 @@ $AnimeBuildBranch = 'main'
 $Branch        = 'master' # hdr-toys + thumbfast
 
 # ===== Setup =====
-New-Item -ItemType Directory -Force -Path $ToolsDir, $WorkDir | Out-Null
+
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ProgressPreference = 'SilentlyContinue' # progress bar is very slow under Task Scheduler
 $GhHeaders = @{ 'User-Agent' = 'mpv-autoupdate-script' } # GitHub API requires a User-Agent
@@ -84,16 +89,7 @@ function Save-State {
     }
 }
 
-$State = Get-State
-
-# Optional hold list: tools\update-hold.txt, one component per line (mpv, hdrtoys, thumbfast, animebuild); '#' starts a comment.
-# Held components are skipped, so a version you reviewed (or a rollback) stays in place until you delete the line.
-$HoldFile = Join-Path $ToolsDir 'update-hold.txt'
-$Hold = @()
-if (Test-Path $HoldFile) {
-    $Hold = @(Get-Content $HoldFile | ForEach-Object { ($_ -replace '#.*$', '').Trim().ToLowerInvariant() } | Where-Object { $_ })
-}
-
+# Read state and component holds inside the mutex.
 # ===== mpv: GitHub Releases .7z =====
 function Update-Mpv {
     try {
@@ -152,25 +148,18 @@ function Update-Mpv {
             throw "7-Zip exited with code $LASTEXITCODE (1 = warning, 2 = fatal error) - not installing a possibly partial extract"
         }
 
-        # Keep the build that works today. To roll back, close mpv and copy this file over mpv.exe.
-        $currentExe = Join-Path $MpvRoot 'mpv.exe'
-        if (Test-Path $currentExe) {
-            New-Item -ItemType Directory -Force -Path (Join-Path $ConfigDir 'cache') | Out-Null
-            Copy-Item $currentExe (Join-Path $ConfigDir 'cache\mpv.previous.exe') -Force -ErrorAction Stop
+        # Install only the runtime files into the isolated candidate.
+        foreach ($relative in 'mpv.exe','mpv.com','mpv\fonts.conf','fonts.conf') {
+            $from=Join-Path $extractDir $relative
+            if (Test-Path -LiteralPath $from -PathType Leaf) { Copy-MpvFile $from (Join-Path $MpvRoot $relative) }
+            elseif ($relative -in 'mpv.exe','mpv.com') { throw "Archive missing $relative" }
         }
-
-        # Never overwrite portable_config; skip upstream docs/installer/launchers. /R:2 /W:2 = give up on a locked file after ~4 s.
-        robocopy $extractDir $MpvRoot /E /R:2 /W:2 /XD portable_config doc installer /XF updater.bat mpv-register.bat mpv-unregister.bat settings.xml updater.ps1 /NFL /NDL /NJH /NJS | Out-Null
-        if ($LASTEXITCODE -ge 8) {
-            throw "robocopy failed with exit code $LASTEXITCODE"
-        }
-
         Remove-Item $archivePath, $extractDir -Recurse -Force -ErrorAction SilentlyContinue
         $State.mpv = $release.tag_name
         Write-Log "mpv: done, now on $($release.tag_name)"
         return $true
     } catch {
-        # Any failure here just skips this component for today; it never stops hdr-toys/thumbfast below.
+        # Abort promotion even if a later component stages successfully.
         Write-Log "mpv: FAILED - $($_.Exception.Message)"
         $script:Failed = $true
         return $false
@@ -192,9 +181,9 @@ function Update-GitFolder {
         }
         $commit = Invoke-RestMethod "https://api.github.com/repos/$Repo/commits/$RepoBranch" -Headers $GhHeaders
         $sha = $commit.sha
+        if ($sha -notmatch '^[0-9a-f]{40}$') { throw "Malformed upstream commit reference" }
         if ([string]::IsNullOrEmpty($sha) -or $sha -eq ('0' * 40)) {
-            Write-Log "$Repo`: API returned an invalid commit reference ('$sha') - skipping this run, will retry next time"
-            return $false
+            throw "Invalid upstream commit reference"
         }
         if ($sha -eq $State.$StateKey) {
             Write-Log "$Repo`: already on $sha, nothing to do"
@@ -219,7 +208,7 @@ function Update-GitFolder {
             }
             if (-not $p.Transforms) { continue }
             # Text transforms (Find/Replace; Required fails loud on no match).
-            $text = (Get-Content $src -Raw -ErrorAction Stop) -replace "`r`n", "`n"
+            $text = [IO.File]::ReadAllText($src) -replace "`r`n", "`n"
             foreach ($t in $p.Transforms) {
                 if ($t.Required -and ([regex]::Matches($text, $t.Find).Count -eq 0)) {
                     throw "transform pattern not found in $($p.Source): $($t.Find) - nothing was changed"
@@ -233,17 +222,19 @@ function Update-GitFolder {
             $src = Join-Path $repoRoot.FullName $p.Source
             $dst = Join-Path $ConfigDir $p.Dest
             if ($p.IsDir) {
-                Remove-Item $dst -Recurse -Force -ErrorAction SilentlyContinue
+                $expected=[IO.Path]::GetFullPath((Join-Path $Stage 'portable_config\shaders\hdr-toys'))
+                if ([IO.Path]::GetFullPath($dst) -ne $expected) { throw 'Unexpected shader staging path' }
+                if (Test-Path -LiteralPath $expected) { Remove-Item -LiteralPath $expected -Recurse -Force }
                 Copy-Item $src $dst -Recurse -Force -ErrorAction Stop
             } elseif ($p.Transforms) {
                 New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
                 $text = $texts[$p.Source]
                 if ($p.Header) { $text = ($p.Header -replace "`r`n", "`n") + $text }
-                $text | Set-Content -Path $dst -NoNewline -ErrorAction Stop
+                [IO.File]::WriteAllText($dst,$text)
             } else {
                 New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
                 Copy-Item $src $dst -Force -ErrorAction Stop
-                if ($p.Header) { ($p.Header + (Get-Content $dst -Raw -ErrorAction Stop)) | Set-Content -Path $dst -NoNewline -ErrorAction Stop }
+                if ($p.Header) { [IO.File]::WriteAllText($dst,($p.Header + [IO.File]::ReadAllText($dst))) }
             }
         }
 
@@ -258,19 +249,20 @@ function Update-GitFolder {
     }
 }
 
-# ===== Run =====
-
-# Mutex: a second instance exits immediately instead of racing on temp files.
-$Mutex = New-Object System.Threading.Mutex($false, 'Global\mpv-autoupdate-lock')
-if (-not $Mutex.WaitOne(0)) {
-    Write-Log "another instance is already running - exiting"
-    exit
-}
-
-try {
-Write-Log "=== update run starting ==="
-
-Update-Mpv
+# Every existing transform below writes only to this private candidate.
+function Build-MpvStage([string]$Stage) {
+    $MpvRoot=$Stage
+    $ConfigDir=Join-Path $Stage 'portable_config'
+    $ToolsDir=Join-Path $ConfigDir 'tools'
+    $StateFile=Join-Path $ToolsDir 'update-state.json'
+    $State=Get-State
+    $initial=$State | ConvertTo-Json -Compress
+    $HoldFile=Join-Path $ToolsDir 'update-hold.txt'
+    $Hold=@()
+    if (Test-Path -LiteralPath $HoldFile) {
+        $Hold=@(Get-Content -LiteralPath $HoldFile | ForEach-Object { ($_ -replace '#.*$', '').Trim().ToLowerInvariant() } | Where-Object { $_ })
+    }
+    Update-Mpv | Out-Null
 
 # hdr-toys.conf is synced (not hand-ported) so it can't fall behind upstream.
 Update-GitFolder -Repo $HdrToysRepo -StateKey 'hdrtoys' -Paths @(
@@ -301,15 +293,15 @@ Update-GitFolder -Repo $AnimeBuildRepo -StateKey 'animebuild' -RepoBranch $Anime
            @{ Find = '(?s)-- \(Kept your exact button styling\)\n.*?(?=local function skip_action\(\))'
               Replace = @'
 -- A card in nier's look (plate.lua). It rides nier's bottom panel animation (user-data/nier-hud, 0..1):
--- above the Up Next slot while the panel is up, near the bottom edge while it is hidden, staying above Up Next
--- whenever that card is showing.
+-- just above the panel while it is up, near the bottom edge while it is hidden, and above Up Next whenever
+-- that card is showing.
 local function skip_y1()
-    local v = plate.hud_vis()
-    local hidden_y = plate.low_y1
+    local y = plate.card_y(plate.skip_y1, plate.low_y1)
     if plate.next_height then
-        hidden_y = plate.card_y(plate.next_y1, plate.low_y1) - plate.next_height - plate.skip_gap
+        local top = plate.card_y(plate.next_y1, plate.low_y1) - plate.next_height
+        y = math.min(y, top - plate.skip_gap)
     end
-    return hidden_y + (plate.skip_y1 - hidden_y) * v
+    return y
 end
 
 local function clear_card()
@@ -342,11 +334,13 @@ end
            @{ Find = 'mp\.add_periodic_timer\(0\.1, on_tick\)'
               Replace = @'
 -- nier publishes its bottom panel's visibility frame by frame while it animates; follow it on those same frames.
-mp.observe_property("user-data/nier-hud", "native", function()
+local function redraw_skip()
     if not state.visible or state.is_skipping then return end
     state.y1 = skip_y1()
     draw_button(state.active_label, math.ceil(state.remaining_seconds), check_mouse_hover())
-end)
+end
+mp.observe_property("user-data/nier-hud", "native", redraw_skip)
+mp.observe_property("user-data/nier-reserve", "native", redraw_skip)
 
 mp.add_periodic_timer(0.1, on_tick)
 '@ -replace "`r`n", "`n"
@@ -455,14 +449,14 @@ end'
         }
     }
 } catch {
-    Write-Log "track-selector: lang-priority patch failed, continuing anyway - $($_.Exception.Message)"
+    throw "track-selector: lang-priority patch failed - $($_.Exception.Message)"
 }
 
 # Re-apply es dub patch if upstream overwrote it. Idempotent.
 try {
     $trackSelectorPath = Join-Path $ConfigDir 'scripts\track-selector.lua'
     if (Test-Path $trackSelectorPath) {
-        $trackContent = Get-Content $trackSelectorPath -Raw
+        $trackContent = [IO.File]::ReadAllText($trackSelectorPath)
         if (($trackContent -match 'Spanish audio detected') -or ($trackContent -match '_es_patched')) {
             # already patched, skip
         } elseif ($trackContent -notmatch 'function is_spanish_lang') {
@@ -496,7 +490,7 @@ try {
         }
     }
 } catch {
-    Write-Log "track-selector: patch failed, continuing anyway so state still gets saved - $($_.Exception.Message)"
+    throw "track-selector: patch failed - $($_.Exception.Message)"
 }
 
 # Teardown guard: ignore aid/sid changes with no active playback. Idempotent.
@@ -549,7 +543,7 @@ try {
         }
     }
 } catch {
-    Write-Log "track-selector: teardown-guard patch failed, continuing anyway - $($_.Exception.Message)"
+    throw "track-selector: teardown-guard patch failed - $($_.Exception.Message)"
 }
 
 # Teardown mute: end-file/shutdown must not be read as a manual track change. Idempotent.
@@ -591,7 +585,7 @@ end)
         }
     }
 } catch {
-    Write-Log "track-selector: teardown-mute patch failed, continuing anyway - $($_.Exception.Message)"
+    throw "track-selector: teardown-mute patch failed - $($_.Exception.Message)"
 }
 # Re-apply tiered language selection (exact variant beats base fallback). Idempotent.
 try {
@@ -794,32 +788,12 @@ try {
                     Remove-Item $tierTmp -Force -ErrorAction SilentlyContinue
                 }
             } else {
-                Write-Log 'track-selector: tiered-select aborted - no changes written'
+                throw 'Could not apply tiered selection'
             }
         }
     }
 } catch {
-    Write-Log "track-selector: tiered-select patch failed, continuing anyway - $($_.Exception.Message)"
-}
-
-# skip_intro: feedback banner uses a larger font than the skip button. Idempotent.
-try {
-    $skipIntroPath = Join-Path $ConfigDir 'scripts\media\skip_intro.lua'
-    if ((Test-Path $skipIntroPath) -and (-not ([System.IO.File]::ReadAllText($skipIntroPath).Contains('{\\fs40}')))) {
-        $siContent = [System.IO.File]::ReadAllText($skipIntroPath)
-        $siRegex = New-Object System.Text.RegularExpressions.Regex('(?s)(local function draw_feedback.*?fs)36')
-        $siContent = $siRegex.Replace($siContent, '${1}40', 1)
-        $siTmp = "$skipIntroPath.$([guid]::NewGuid().ToString('N')).tmp"
-        try {
-            [System.IO.File]::WriteAllText($siTmp, $siContent, (New-Object System.Text.UTF8Encoding($false)))
-            Move-Item -Path $siTmp -Destination $skipIntroPath -Force
-            Write-Log 'skip_intro: re-applying larger feedback font'
-        } finally {
-            Remove-Item $siTmp -Force -ErrorAction SilentlyContinue
-        }
-    }
-} catch {
-    Write-Log "skip_intro: font patch failed, continuing anyway - $($_.Exception.Message)"
+    throw "track-selector: tiered-select patch failed - $($_.Exception.Message)"
 }
 
 # mpvSockets: keep the thumbfast IPC note. Idempotent.
@@ -850,7 +824,7 @@ try {
         }
     }
 } catch {
-    Write-Log "mpvSockets: note patch failed, continuing anyway - $($_.Exception.Message)"
+    throw "mpvSockets: note patch failed - $($_.Exception.Message)"
 }
 
 # Launchers: safety net restoring sole-updater dispatch. Idempotent per file.
@@ -946,23 +920,59 @@ try {
         }
     }
 } catch {
-    Write-Log "launcher tweaks patch failed, continuing anyway - $($_.Exception.Message)"
+    throw "launcher tweaks patch failed - $($_.Exception.Message)"
 }
 
-# Housekeeping: never blocks state save.
+if ($script:Failed) { throw 'Staging failed. Nothing was promoted.' }
+if (($State | ConvertTo-Json -Compress) -ne $initial) { Save-State $State }
+}
+
+# The CI checkout has no binary. Reuse the same v3 release and digest checks.
+function Initialize-TestRuntime {
+    if ($env:GITHUB_ACTIONS -ne 'true' -or (Test-Path -LiteralPath (Join-Path $MpvRoot 'mpv.exe'))) {
+        throw 'Test provisioning requires a fresh CI checkout'
+    }
+    $Hold=@()
+    $State=[pscustomobject]@{mpv=''}
+    if (!(Update-Mpv)) { throw 'No verified v3 runtime available. Playback tests did not run.' }
+    & (Join-Path $MpvRoot 'mpv.com') --version
+    if ($LASTEXITCODE -ne 0) { throw 'This runner cannot execute the selected mpv build' }
+}
+
+$Mutex=New-Object System.Threading.Mutex($false,'Global\mpv-autoupdate-lock')
+try { $locked=$Mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $locked=$true }
+if (!$locked) { $Mutex.Dispose(); Write-Log 'Update already in progress'; exit 0 }
+$script:Failed=$false
 try {
-    # Shader cache >30d, watch-later >90d, log >500 lines.
-    $shaderCacheDir = Join-Path $ConfigDir 'cache\shaders_cache'
-    if (Test-Path $shaderCacheDir) {
-        Get-ChildItem $shaderCacheDir -File | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force -ErrorAction SilentlyContinue
+    [void][IO.Directory]::CreateDirectory($WorkDir)
+    if ($PrepareTestRuntime) {
+        Initialize-TestRuntime
+    } else {
+        Write-Log '=== update run starting ==='
+        $Stage=Join-Path $WorkDir 'candidate'
+        $Before=Get-MpvPayloadMap $MpvRoot
+        Copy-MpvStage $MpvRoot $Stage
+        Build-MpvStage $Stage
+        Publish-MpvStage $MpvRoot $Stage $Before
+        Write-Log '=== update run finished ==='
     }
-
-    # Clean watch-later >90d
-    $watchLaterDir = Join-Path $ConfigDir 'cache\watch_later'
-    if (Test-Path $watchLaterDir) {
-        Get-ChildItem $watchLaterDir -File | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-90) } | Remove-Item -Force -ErrorAction SilentlyContinue
+} catch {
+    $script:Failed=$true
+    Write-Log "Update failed. $($_.Exception.Message)"
+} finally {
+    $safe=[IO.Path]::GetFullPath($WorkDir)
+    if ($safe.StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase) -and
+        (Split-Path -Leaf $safe) -match '^mpv-stage-[a-f0-9]{32}$') {
+        Remove-Item -LiteralPath $safe -Recurse -Force -ErrorAction SilentlyContinue
     }
+    $Mutex.ReleaseMutex()
+    $Mutex.Dispose()
+}
+if ($script:Failed) { exit 1 }
+if ($PrepareTestRuntime) { exit 0 }
 
+try {
+    # Keep shader caches and watch-later data outside the update transaction.
     # Rotate log >500 lines, keep last 400
     if ((Get-Content $LogFile).Count -gt 500) {
         $recent = Get-Content $LogFile -Tail 400
@@ -970,14 +980,7 @@ try {
         Write-Log "log rotated (was >500 lines, kept last 400)"
     }
 } catch {
-    Write-Log "cleanup step failed, continuing anyway so state still gets saved - $($_.Exception.Message)"
+    Write-Log "cleanup step failed - $($_.Exception.Message)"
 }
 
-Save-State $State
-Write-Log "=== update run finished ==="
-} finally {
-    $Mutex.ReleaseMutex()
-    $Mutex.Dispose()
-}
-# updater.bat keeps its window open on a non-zero code, and Task Scheduler shows it as the last result.
-if ($script:Failed) { exit 1 }
+exit 0

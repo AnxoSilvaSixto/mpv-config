@@ -29,3 +29,8 @@ doc/
 installer/
 settings.xml
 updater.ps1
+
+# Optional local NieR state
+portable_config/nier-preferences.json
+portable_config/nier-continue.json
+portable_config/nier-preview-*.bgra

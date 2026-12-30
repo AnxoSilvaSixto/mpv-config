@@ -179,10 +179,20 @@ local KEYS = {
 }
 
 -- opts: {right_click = 'menu'|'none', menu_key = 'MENU'|'', on_right_click = fn, on_menu_key = fn, request_render = fn}
+-- This section is present only while no file is loaded. It sits below the exclusive menu.
+local idle_keys = false
+function I.standby(active)
+    idle_keys=active
+    if active and not I.modal then enable('nier-standby',DRAG_OK) else disable('nier-standby') end
+end
+
 function I.init(a)
     app = a
     local lines = {}
 
+    mp.add_key_binding(nil,'standby_move',function() a.standby(false) end)
+    mp.add_key_binding(nil,'standby_enter',function() a.standby(true) end)
+    define('nier-standby', 'UP script-binding nier/standby_move\nDOWN script-binding nier/standby_move\nENTER script-binding nier/standby_enter\nKP_ENTER script-binding nier/standby_enter')
     mp.add_key_binding(nil, 'lmb', on_lmb, {complex = true})
     define('nier-lmb', 'MBTN_LEFT script-binding nier/lmb\nMBTN_LEFT_DBL script-binding nier/lmb')
 
@@ -229,12 +239,13 @@ function I.set_modal(handlers)
         if handlers then
             -- an exclusive section silences every section enabled before it, so our mouse sections are switched
             -- off here and come back (above it) from update_gate()
-            disable('nier-lmb'); disable('nier-wheel'); disable('nier-rmb'); disable('nier-menukey')
+            disable('nier-standby'); disable('nier-lmb'); disable('nier-wheel'); disable('nier-rmb'); disable('nier-menukey')
             enable('nier-modal', 'allow-hide-cursor+exclusive')
             if app.right_click ~= 'none' then enable('nier-rmb', DRAG_OK) end
             if app.menu_key and app.menu_key ~= '' then enable('nier-menukey', DRAG_OK) end
         else
             disable('nier-modal')
+            I.standby(idle_keys)
         end
         I.update_gate()
     end)

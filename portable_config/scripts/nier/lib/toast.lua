@@ -38,7 +38,7 @@ function Toast.volume(S)
     if S.mute then
         Toast.show('volume', 'Volume', {text = 'MUTED', bar = 0, icon = 'volume', icon_extra = extra, dur = 1.4})
     else
-        Toast.show('volume', 'Volume', {text = string.format('%d', floor(S.vol + 0.5)), num = S.vol, bar = S.vol / vol_max,
+        Toast.show('volume', 'Volume', {text = string.format('%d%%', floor(S.vol + 0.5)), num = S.vol, bar = S.vol / vol_max,
             bar_hot = 100 / vol_max, icon = 'volume', icon_extra = extra, dur = 1.4})
     end
 end
@@ -61,7 +61,7 @@ function Toast.draw(ctx)
     for key, s in pairs(slots) do list[#list + 1] = {key = key, s = s} end
     table.sort(list, function(a, b) return a.s.order < b.s.order end)
 
-    local y = px(16) + px(46) + px(14)
+    local y = px(16) + px(46) + px(22)
     for _, e in ipairs(list) do
         local key, s = e.key, e.s
         local alive = ctx.now < s.until_
@@ -78,7 +78,7 @@ function Toast.draw(ctx)
             -- as wide as the meter needs for segments of whole pixels, more for a long text
             local pads, n, gap = px(46) + px(18) + px(20), HUD.segments({5, 10, 20, 25, 50}, 30, 24), px(2.5)
             local least = pads + U.round((px(300) - pads + gap) / n) * n - gap
-            local w = min(max(least, floor(px(46) + px(18) + tw + px(30) + vw + px(20) + 0.5)), ctx.W - px(32))
+            local w = min(max(least, floor(px(46) + px(18) + tw + px(30) + vw + px(20) + 0.5)), px(586), ctx.W - px(32))
             local x = floor((ctx.W - w) / 2)
             -- a new toast starts in its own row, not where one of the same kind was left the last time
             if not s.placed then s.placed = true; A.set('toast:y:' .. key, y) end
@@ -99,24 +99,27 @@ function Toast.draw(ctx)
                 if unf < 1 then c:clip_push(x, top, we, h) end
                 local lx = x + px(46) + px(18)
                 local row_y = s.bar and (top + px(20)) or (top + h / 2)
-                c:text(lx, row_y, title, {font = 'semibold', size = tsz, color = P.ink, sp = tsp})
+                local space = max(1,w - pads)
+                local title_w = s.text and min(tw, max(space*0.48,space-vw-px(18))) or space
+                local value_w = max(1,space-title_w-px(15))
+                c:text(lx, row_y, title, {font = 'semibold', size = tsz, color = P.ink, sp = tsp, max_w = title_w+1})
                 if s.text then
                     local vx = x + w - px(18)
                     local vtext = s.text
                     if fancy and s.num then
                         -- numbers count up and down towards the new value
-                        vtext = string.format('%d', floor(A.smooth('toast:n:' .. key, s.num, 20, s.num) + 0.5))
+                        vtext = string.format(key=='volume' and '%d%%' or '%d', floor(A.smooth('toast:n:' .. key, s.num, 20, s.num) + 0.5))
                     end
                     local vp = (fancy and s.prev_text) and A.prog(s.text_t0, 0.22) or 1
                     if vp < 1 then
                         -- a changed value rolls: the old one slides up and out while the new one rises in
                         local re = U.ease.out_cubic(vp)
                         c:clip_push(x, row_y - px(13), w, px(26))
-                        c:text(vx, row_y - px(13) * re, s.prev_text, {font = 'medium', size = vsz, color = P.ink, sp = px(0.6), an = 6, op = 1 - re})
-                        c:text(vx, row_y + px(13) * (1 - re), vtext, {font = 'medium', size = vsz, color = P.ink, sp = px(0.6), an = 6, op = re})
+                        c:text(vx, row_y - px(13) * re, s.prev_text, {font = 'medium', size = vsz, color = P.ink, sp = px(0.6), max_w = value_w, an = 6, op = 1 - re})
+                        c:text(vx, row_y + px(13) * (1 - re), vtext, {font = 'medium', size = vsz, color = P.ink, sp = px(0.6), max_w = value_w, an = 6, op = re})
                         c:clip_pop()
                     else
-                        c:text(vx, row_y, vtext, {font = 'medium', size = vsz, color = P.ink, sp = px(0.6), an = 6})
+                        c:text(vx, row_y, vtext, {font = 'medium', size = vsz, color = P.ink, sp = px(0.6), max_w = value_w, an = 6})
                     end
                 end
                 if s.bar then

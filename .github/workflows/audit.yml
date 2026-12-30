@@ -16,11 +16,16 @@ jobs:
         with:
           lfs: true
           persist-credentials: false
+      - name: Provision verified x86_64-v3 runtime
+        shell: pwsh
+        run: |
+          & "$PWD/portable_config/tools/Update-MpvEnvironment.ps1" -PrepareTestRuntime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run Audit-MpvEnvironment
         shell: pwsh
         run: |
           Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
-          & "$PWD/portable_config/tools/Audit-MpvEnvironment.ps1" -FailOnLfsPointer
+          & "$PWD/portable_config/tools/Audit-MpvEnvironment.ps1" -FailOnLfsPointer -RequireRuntime
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify sole-updater dispatch
         shell: pwsh
@@ -35,19 +40,19 @@ jobs:
           $dirty = git status --porcelain=v1 | Where-Object { $_ -notmatch '^\?\?' }
           if ($dirty) { Write-Host 'FAIL: tracked files modified:'; $dirty | ForEach-Object { Write-Host $_ }; exit 1 }
           Write-Host 'PASS: working tree clean'
-      - name: Idle smoke (mpv startup log)
+      - name: Check playlist, picture controls and simulated refresh selection
         shell: pwsh
         run: |
-          if (-not (Test-Path "$PWD/mpv.com")) { Write-Host 'SKIP: mpv.com not in repo (binary is git-ignored)'; exit 0 }
-          $log = Join-Path $env:RUNNER_TEMP 'mpv-smoke.log'
-          & "$PWD/mpv.com" --config-dir="$PWD/portable_config" --idle=once --force-window=no --no-terminal --log-file="$log"
-          if (Select-String -Path $log -Pattern '\[e\]|\[fatal\]|lua error' -Quiet) { Get-Content $log -Tail 60; exit 1 }
-          Write-Host 'PASS: idle smoke log clean'
-      - name: Upload logs on failure
+          & "$PWD/portable_config/tools/Test-MpvPlayback.ps1"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Exercise offline recovery in a disposable copy
+        shell: pwsh
+        run: |
+          & "$PWD/portable_config/tools/Test-MpvRecovery.ps1"
+      - name: Upload failed synthetic playback log
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: mpv-audit-log
-          path: |
-            ${{ runner.temp }}/mpv-smoke.log
+          name: mpv-playback-log
+          path: ${{ runner.temp }}/mpv-playback-*/check.log
           if-no-files-found: ignore

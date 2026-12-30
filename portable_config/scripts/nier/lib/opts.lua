@@ -8,6 +8,10 @@ local defaults = {
     -- master switch: the script does nothing at all unless this is yes
     enabled = false,
 
+    playback_details = true, avoid_subtitles = true,
+    remember_choices = false, continue_watching = false,
+    history_previews = true, private_mode = false,
+
     -- look
     theme = 'day',                    -- day | night
     colors = '',                      -- palette overrides, e.g. "paper=dcd8c0,ink=454138"
@@ -43,6 +47,7 @@ local defaults = {
     timeline_cache = true,
     timeline_wheel_seek = 5,          -- seconds per wheel notch over the timeline, 0 = off
     volume_step = 5,
+    subtitle_clearance = true,        -- raise plain text above the control strip while it is visible
     thumbnails = true,                -- thumbfast preview above the timeline
 
     -- notifications
