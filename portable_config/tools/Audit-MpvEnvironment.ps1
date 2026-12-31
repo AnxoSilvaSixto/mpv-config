@@ -312,9 +312,9 @@ if (-not (Test-Path $Mpv)) {
                 if (!$scriptsLoaded -or $process.ExitCode -ne 0) { Fail 'mpv exited before successful startup' }
                 else { Pass 'mpv idle startup completed within bounded timeout' }
             }
-            # Only [e]/[fatal] severity records count - not verbose flag text.
+            # Only [e]/[f] (or spelled-out) severity records count - not verbose flag text.
             $bad = @($log -split "`r?`n" | Where-Object {
-                $_ -match '(?i)^\s*\[[^\r\n\]]+\]\[(?:e|fatal)\]\[[^\r\n\]]+\]\s+'
+                $_ -match '(?i)^\s*\[[^\r\n\]]+\]\[(?:e|f|error|fatal)\]\[[^\r\n\]]+\]\s+|\blua error\b'
             })
             if ($bad.Count -gt 0) {
                 $bad | ForEach-Object { Fail "mpv log: $_" }

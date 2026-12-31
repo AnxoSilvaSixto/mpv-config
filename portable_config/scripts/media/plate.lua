@@ -67,7 +67,9 @@ function M.hud_vis()
 end
 
 function M.reserve()
-    return math.max(0,math.min(360,mp.get_property_number('user-data/nier-reserve',0)))
+    local v = mp.get_property_number('user-data/nier-reserve', 0)
+    if type(v) ~= 'number' then return 0 end
+    return math.max(0, math.min(360, v))
 end
 
 -- A card rides nier's bottom panel visibility: same frames, same curve, same animation speed.
